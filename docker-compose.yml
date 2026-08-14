@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: logiops
+      POSTGRES_PASSWORD: logiops
+      POSTGRES_DB: logiops
+    ports:
+      - "5432:5432"
+    volumes:
+      - logiops_pgdata:/var/lib/postgresql/data
+
+volumes:
+  logiops_pgdata:
