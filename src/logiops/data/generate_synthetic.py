@@ -23,6 +23,13 @@ def generate_dataset(
     num_orders: int = 500,
     num_skus: int = 50,
 ) -> dict:
+    if num_customers < 1:
+        raise ValueError("num_customers must be at least 1")
+    if num_orders < 1:
+        raise ValueError("num_orders must be at least 1")
+    if num_skus < 1:
+        raise ValueError("num_skus must be at least 1")
+
     Faker.seed(seed)
     random.seed(seed)
     fake = Faker("es_CO")

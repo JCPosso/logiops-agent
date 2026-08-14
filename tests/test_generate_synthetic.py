@@ -1,3 +1,5 @@
+import pytest
+
 from logiops.data.generate_synthetic import generate_dataset
 
 
@@ -27,3 +29,16 @@ def test_generate_dataset_is_deterministic():
     data_b = generate_dataset(seed=7, num_orders=30)
     assert data_a["customers"] == data_b["customers"]
     assert data_a["shipments"] == data_b["shipments"]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"num_customers": 0},
+        {"num_orders": 0},
+        {"num_skus": 0},
+    ],
+)
+def test_generate_dataset_rejects_non_positive_counts(kwargs):
+    with pytest.raises(ValueError):
+        generate_dataset(**kwargs)
