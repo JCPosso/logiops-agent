@@ -25,3 +25,13 @@ def test_decide_tools_defaults_to_escalate_on_empty_response():
 def test_decide_tools_ignores_invalid_values():
     llm = FakeLLM("rag, volando")
     assert decide_tools(llm, "pregunta") == ["rag"]
+
+
+def test_decide_tools_parses_bulleted_list_format():
+    llm = FakeLLM("- rag\n- sql")
+    assert decide_tools(llm, "pregunta") == ["rag", "sql"]
+
+
+def test_decide_tools_parses_backtick_wrapped_values():
+    llm = FakeLLM("`rag`, `sql`")
+    assert decide_tools(llm, "pregunta") == ["rag", "sql"]

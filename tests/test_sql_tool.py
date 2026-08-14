@@ -1,7 +1,7 @@
 import pytest
 
 from logiops.db.loader import get_engine, init_schema, load_dataset
-from logiops.tools.sql_tool import NotSelectQueryError, SqlTool, is_select_only
+from logiops.tools.sql_tool import NotSelectQueryError, SqlTool, _strip_code_fence, is_select_only
 
 
 class FakeLLM:
@@ -78,3 +78,28 @@ def test_is_select_only_accepts_column_names_with_forbidden_keywords():
     assert is_select_only("SELECT created_at FROM orders")
     assert is_select_only("SELECT updated_by, altered_date FROM orders")
     assert is_select_only("SELECT id, created_at, updated_by FROM customers WHERE id = 1")
+
+
+# Tests for markdown code-fence stripping in LLM output
+def test_strip_code_fence_removes_sql_fenced_block():
+    fenced = "```sql\nSELECT 1\n```"
+    assert _strip_code_fence(fenced) == "SELECT 1"
+
+
+def test_strip_code_fence_removes_plain_fenced_block():
+    fenced = "```\nSELECT 1\n```"
+    assert _strip_code_fence(fenced) == "SELECT 1"
+
+
+def test_strip_code_fence_leaves_unfenced_text_unchanged():
+    assert _strip_code_fence("SELECT 1") == "SELECT 1"
+
+
+def test_sql_tool_runs_fenced_generated_select(seeded_engine):
+    llm = FakeLLM("```sql\nSELECT nombre, ciudad FROM customers WHERE id = 1\n```")
+    tool = SqlTool(engine=seeded_engine, llm=llm)
+
+    result = tool.run("¿Cómo se llama el cliente 1 y en qué ciudad está?")
+
+    assert result.sql == "SELECT nombre, ciudad FROM customers WHERE id = 1"
+    assert result.rows == [{"nombre": "Ana", "ciudad": "Bogotá"}]

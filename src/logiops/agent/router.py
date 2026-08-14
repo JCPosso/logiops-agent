@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 VALID_TOOLS = {"rag", "sql", "escalate"}
 
 ROUTER_PROMPT = """Decide qué herramientas necesita esta pregunta sobre \
@@ -17,6 +19,6 @@ Herramientas:"""
 
 def decide_tools(llm, question: str) -> list[str]:
     response = llm.invoke(ROUTER_PROMPT.format(question=question))
-    raw_tools = [t.strip().lower() for t in response.content.split(",")]
-    tools = [t for t in raw_tools if t in VALID_TOOLS]
+    found = re.findall(r"\b(rag|sql|escalate)\b", response.content.lower())
+    tools = list(dict.fromkeys(found))  # dedupe, preserve order
     return tools or ["escalate"]

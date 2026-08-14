@@ -32,6 +32,15 @@ class NotSelectQueryError(ValueError):
     pass
 
 
+_CODE_FENCE_RE = re.compile(r"^```(?:sql)?\s*\n?(.*?)\n?```$", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_code_fence(raw: str) -> str:
+    """Strip a leading/trailing markdown code fence (e.g. ```sql ... ```) if present."""
+    match = _CODE_FENCE_RE.match(raw.strip())
+    return match.group(1).strip() if match else raw
+
+
 def is_select_only(sql: str) -> bool:
     """
     Validate that SQL is a safe, read-only SELECT query.
@@ -84,8 +93,8 @@ class SqlTool:
 
     def generate_sql(self, question: str) -> str:
         prompt = NL2SQL_PROMPT.format(schema=SCHEMA_DESCRIPTION, question=question)
-        response = self._llm.invoke(prompt)
-        return response.content.strip()
+        raw = self._llm.invoke(prompt).content.strip()
+        return _strip_code_fence(raw)
 
     def run(self, question: str) -> SqlToolResult:
         sql = self.generate_sql(question)
