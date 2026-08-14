@@ -80,6 +80,27 @@ def test_is_select_only_accepts_column_names_with_forbidden_keywords():
     assert is_select_only("SELECT id, created_at, updated_by FROM customers WHERE id = 1")
 
 
+def test_is_select_only_rejects_multiple_trailing_semicolons():
+    """Reject multiple trailing semicolons; only exactly one trailing semicolon is allowed."""
+    assert not is_select_only("SELECT 1;;;")
+
+
+def test_is_select_only_accepts_read_only_cte():
+    """Accept a read-only CTE (WITH ... SELECT ...)."""
+    assert is_select_only("WITH t AS (SELECT 1) SELECT * FROM t")
+
+
+def test_is_select_only_accepts_string_literals_with_forbidden_keyword_substrings():
+    """Accept legitimate queries filtering on string literal values that look like forbidden keywords."""
+    assert is_select_only("SELECT * FROM shipments WHERE incidencia = 'delete'")
+    assert is_select_only("SELECT * FROM carriers WHERE estado = 'call center'")
+
+
+def test_is_select_only_rejects_mutation_with_string_literal():
+    """Reject a stacked mutation even when it contains a string literal."""
+    assert not is_select_only("SELECT 1; DELETE FROM customers WHERE nombre = 'test'")
+
+
 # Tests for markdown code-fence stripping in LLM output
 def test_strip_code_fence_removes_sql_fenced_block():
     fenced = "```sql\nSELECT 1\n```"
@@ -93,6 +114,16 @@ def test_strip_code_fence_removes_plain_fenced_block():
 
 def test_strip_code_fence_leaves_unfenced_text_unchanged():
     assert _strip_code_fence("SELECT 1") == "SELECT 1"
+
+
+def test_strip_code_fence_extracts_block_with_leading_prose():
+    fenced = "Here is the SQL:\n```sql\nSELECT 1\n```"
+    assert _strip_code_fence(fenced) == "SELECT 1"
+
+
+def test_strip_code_fence_extracts_block_with_trailing_prose():
+    fenced = "```sql\nSELECT 1\n```\nHope that helps"
+    assert _strip_code_fence(fenced) == "SELECT 1"
 
 
 def test_sql_tool_runs_fenced_generated_select(seeded_engine):

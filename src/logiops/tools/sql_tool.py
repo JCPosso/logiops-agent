@@ -32,13 +32,34 @@ class NotSelectQueryError(ValueError):
     pass
 
 
-_CODE_FENCE_RE = re.compile(r"^```(?:sql)?\s*\n?(.*?)\n?```$", re.DOTALL | re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"```(?:sql)?\s*\n?(.*?)\n?```", re.DOTALL | re.IGNORECASE)
+
+# Matches SQL single-quoted string literals, honoring the standard '' escape
+# convention (e.g. 'don''t'). Used only to blank out literal contents before
+# scanning for forbidden keywords / stray semicolons - never for the
+# startswith("select"/"with") check.
+_STRING_LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
 
 
 def _strip_code_fence(raw: str) -> str:
-    """Strip a leading/trailing markdown code fence (e.g. ```sql ... ```) if present."""
-    match = _CODE_FENCE_RE.match(raw.strip())
+    """Strip a markdown code fence (e.g. ```sql ... ```) found anywhere in the text.
+
+    If a fenced block is found (even surrounded by prose), its contents are
+    extracted. If multiple fenced blocks are present, the first one is used.
+    If no fence is found at all, the original text is returned unchanged.
+    """
+    match = _CODE_FENCE_RE.search(raw.strip())
     return match.group(1).strip() if match else raw
+
+
+def _blank_string_literals(sql: str) -> str:
+    """Replace the contents of single-quoted string literals with an empty literal.
+
+    This prevents forbidden-keyword and stray-semicolon detection from
+    triggering on legitimate values inside string literals (e.g. a WHERE
+    clause filtering on estado = 'call center').
+    """
+    return _STRING_LITERAL_RE.sub("''", sql)
 
 
 def is_select_only(sql: str) -> bool:
@@ -51,6 +72,11 @@ def is_select_only(sql: str) -> bool:
     3. Uses word-boundary regex to match forbidden keywords (fixes false positives
        like "created_at" matching "create" substring)
     4. Expanded forbidden list includes REPLACE, TRUNCATE, EXEC, GRANT, PRAGMA, etc.
+    5. Rejects more than one trailing semicolon (e.g. "SELECT 1;;;")
+    6. Accepts read-only CTEs (WITH ... SELECT ...) in addition to plain SELECT
+    7. Blanks out single-quoted string literal contents before the keyword/
+       semicolon scan so values like 'delete' or 'call center' aren't false
+       positives
     """
     # Strip comments first to remove obfuscation like DE/**/LETE
     # Remove /* ... */ block comments
@@ -58,16 +84,24 @@ def is_select_only(sql: str) -> bool:
     # Remove -- line comments
     sql_no_comments = re.sub(r'--.*$', '', sql_no_block_comments, flags=re.MULTILINE)
 
-    # Strip whitespace and check for multiple statements
-    # Only allow at most one semicolon, and only as trailing character
-    stripped = sql_no_comments.strip().rstrip(";").strip()
+    # Blank out string literal contents so their contents can't be mistaken for
+    # forbidden keywords or stray statement-separating semicolons.
+    scan_target = _blank_string_literals(sql_no_comments)
 
-    # Check if there's any semicolon left (indicates a second statement)
+    # Strip whitespace and remove at most one trailing semicolon.
+    stripped = scan_target.strip()
+    if stripped.endswith(";"):
+        stripped = stripped[:-1].rstrip()
+
+    # Check if there's any semicolon left (indicates a second statement, or
+    # more than one trailing semicolon)
     if ";" in stripped:
         return False
 
-    # Must start with SELECT (case-insensitive)
-    if not stripped.lower().startswith("select"):
+    # Must start with SELECT or WITH (case-insensitive) - WITH allows
+    # legitimate read-only CTEs.
+    lowered = stripped.lower()
+    if not (lowered.startswith("select") or lowered.startswith("with")):
         return False
 
     # Check for forbidden keywords using word boundaries (case-insensitive)
