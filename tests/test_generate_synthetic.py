@@ -27,8 +27,16 @@ def test_generate_dataset_has_shipment_incidents():
 def test_generate_dataset_is_deterministic():
     data_a = generate_dataset(seed=7, num_orders=30)
     data_b = generate_dataset(seed=7, num_orders=30)
-    assert data_a["customers"] == data_b["customers"]
-    assert data_a["shipments"] == data_b["shipments"]
+    for table in (
+        "customers",
+        "warehouses",
+        "inventory",
+        "carriers",
+        "orders",
+        "order_items",
+        "shipments",
+    ):
+        assert data_a[table] == data_b[table]
 
 
 @pytest.mark.parametrize(
