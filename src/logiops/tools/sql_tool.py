@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+SCHEMA_DESCRIPTION = """
+customers(id, nombre, ciudad, tipo_cliente)
+warehouses(id, nombre, ciudad, capacidad)
+inventory(id, warehouse_id, sku, producto, stock, stock_minimo)
+carriers(id, nombre, zona_cobertura, sla_horas_entrega)
+orders(id, customer_id, fecha, estado, total)
+order_items(id, order_id, sku, cantidad)
+shipments(id, order_id, carrier_id, warehouse_id, estado, fecha_despacho,
+          fecha_estimada, fecha_real, incidencia)
+"""
+
+NL2SQL_PROMPT = """Eres un experto en SQL. Dado el siguiente esquema:
+
+{schema}
+
+Convierte la pregunta del usuario en una única consulta SQL de solo lectura
+(SELECT). Responde solo con el SQL, sin explicaciones ni bloques de código.
+
+Pregunta: {question}
+SQL:"""
+
+
+class NotSelectQueryError(ValueError):
+    pass
+
+
+def is_select_only(sql: str) -> bool:
+    normalized = sql.strip().strip(";").strip().lower()
+    if not normalized.startswith("select"):
+        return False
+    forbidden = ["insert", "update", "delete", "drop", "alter", "create"]
+    return not any(word in normalized for word in forbidden)
+
+
+@dataclass
+class SqlToolResult:
+    sql: str
+    rows: list[dict]
+    source: str = "database"
+
+
+class SqlTool:
+    def __init__(self, engine: Engine, llm):
+        self._engine = engine
+        self._llm = llm
+
+    def generate_sql(self, question: str) -> str:
+        prompt = NL2SQL_PROMPT.format(schema=SCHEMA_DESCRIPTION, question=question)
+        response = self._llm.invoke(prompt)
+        return response.content.strip()
+
+    def run(self, question: str) -> SqlToolResult:
+        sql = self.generate_sql(question)
+        if not is_select_only(sql):
+            raise NotSelectQueryError(f"Generated query is not a read-only SELECT: {sql}")
+
+        with self._engine.connect() as conn:
+            result = conn.execute(text(sql))
+            rows = [dict(row) for row in result.mappings()]
+
+        return SqlToolResult(sql=sql, rows=rows)
