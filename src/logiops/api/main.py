@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from functools import lru_cache
 
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
@@ -30,19 +31,28 @@ class ChatResponse(BaseModel):
     sources: list[str]
 
 
+@lru_cache
 def get_agent():
+    # Tool-level exceptions (SQL validation errors, DB errors, network errors) are
+    # caught inside the orchestrator's rag_node/sql_node and degrade gracefully into
+    # rag_error/sql_error state fields instead of propagating here as an unhandled
+    # 500, so this endpoint deliberately does not wrap the call in a broad
+    # try/except (that would also swallow genuinely unexpected bugs).
     settings = get_settings()
     llm = get_chat_model(settings)
     rag_tool = RagTool(persist_dir=settings.chroma_persist_dir)
     sql_tool = SqlTool(engine=get_engine(settings.database_url), llm=llm)
     escalation_tool = EscalationTool(log_path="./data/escalations.jsonl")
-    return build_orchestrator(llm, rag_tool, sql_tool, escalation_tool)
+    return build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings)
 
 
 @app.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest, agent=Depends(get_agent)) -> ChatResponse:
     conversation_id = request.conversation_id or str(uuid.uuid4())
-    history = _conversations.get(conversation_id, [])
+    # Copy the stored history before passing it downstream: the same list object
+    # backs `_conversations[conversation_id]`, and appending to it below would
+    # otherwise retroactively mutate the history dict already handed to the agent.
+    history = list(_conversations.get(conversation_id, []))
 
     result = agent.invoke(
         {"conversation_id": conversation_id, "question": request.question, "history": history}

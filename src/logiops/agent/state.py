@@ -9,7 +9,9 @@ class AgentState(TypedDict, total=False):
     history: list[dict]
     tool_calls: list[str]
     rag_results: list[dict]
+    rag_error: str
     sql_result: dict | None
+    sql_error: str
     escalated: bool
     answer: str
     sources: list[str]

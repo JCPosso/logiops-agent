@@ -22,7 +22,7 @@ Información de base de datos:
 Respuesta:"""
 
 
-def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool):
+def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
     def route_node(state: AgentState) -> AgentState:
         tools = decide_tools(llm, state["question"])
         return {**state, "tool_calls": tools}
@@ -30,14 +30,34 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool):
     def rag_node(state: AgentState) -> AgentState:
         if "rag" not in state["tool_calls"]:
             return state
-        results = rag_tool.query(state["question"])
-        return {**state, "rag_results": [{"text": r.text, "source": r.source} for r in results]}
+        try:
+            results = rag_tool.query(state["question"])
+            low_confidence = not results or max(r.score for r in results) < settings.confidence_threshold
+            tool_calls = (
+                state["tool_calls"]
+                if not low_confidence
+                else list(dict.fromkeys([*state["tool_calls"], "escalate"]))
+            )
+            return {
+                **state,
+                "rag_results": [{"text": r.text, "source": r.source} for r in results],
+                "tool_calls": tool_calls,
+            }
+        except Exception as exc:
+            # Degrade gracefully: a tool failure should not crash the whole graph
+            # or surface as an unhandled 500 from the API (see api/main.py).
+            return {**state, "rag_results": [], "rag_error": str(exc)}
 
     def sql_node(state: AgentState) -> AgentState:
         if "sql" not in state["tool_calls"]:
             return state
-        result = sql_tool.run(state["question"])
-        return {**state, "sql_result": {"sql": result.sql, "rows": result.rows}}
+        try:
+            result = sql_tool.run(state["question"])
+            return {**state, "sql_result": {"sql": result.sql, "rows": result.rows}}
+        except Exception as exc:
+            # Degrade gracefully: a tool failure should not crash the whole graph
+            # or surface as an unhandled 500 from the API (see api/main.py).
+            return {**state, "sql_result": None, "sql_error": str(exc)}
 
     def escalate_node(state: AgentState) -> AgentState:
         if "escalate" not in state["tool_calls"]:
@@ -53,7 +73,7 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool):
         rag_context = "\n".join(
             f"[{r['source']}] {r['text']}" for r in state.get("rag_results", [])
         ) or "N/A"
-        sql_context = str(state.get("sql_result", {}).get("rows", [])) or "N/A"
+        sql_context = str((state.get("sql_result") or {}).get("rows", [])) or "N/A"
         history_context = "\n".join(
             f"Usuario: {h['question']}\nAgente: {h['answer']}" for h in state.get("history", [])
         ) or "N/A"

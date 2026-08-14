@@ -29,13 +29,16 @@ if question:
         json={"conversation_id": st.session_state.conversation_id, "question": question},
         timeout=60,
     )
-    data = response.json()
-    st.session_state.conversation_id = data["conversation_id"]
+    if response.status_code != 200:
+        st.error(f"Error del servidor ({response.status_code}): {response.text}")
+    else:
+        data = response.json()
+        st.session_state.conversation_id = data["conversation_id"]
 
-    answer = data["answer"]
-    if data.get("sources"):
-        answer += "\n\n**Fuentes:** " + ", ".join(data["sources"])
+        answer = data["answer"]
+        if data.get("sources"):
+            answer += "\n\n**Fuentes:** " + ", ".join(data["sources"])
 
-    st.session_state.messages.append({"role": "assistant", "content": answer})
-    with st.chat_message("assistant"):
-        st.write(answer)
+        st.session_state.messages.append({"role": "assistant", "content": answer})
+        with st.chat_message("assistant"):
+            st.write(answer)
