@@ -1,0 +1,29 @@
+from logiops.data.generate_synthetic import generate_dataset
+
+
+def test_generate_dataset_counts():
+    data = generate_dataset(seed=1, num_customers=20, num_orders=50, num_skus=10)
+    assert len(data["customers"]) == 20
+    assert len(data["inventory"]) == 10
+    assert len(data["orders"]) == 50
+    assert len(data["carriers"]) == 5
+    assert len(data["warehouses"]) == 3
+
+
+def test_generate_dataset_has_low_stock_items():
+    data = generate_dataset(seed=1, num_skus=50)
+    low_stock = [row for row in data["inventory"] if row["stock"] < row["stock_minimo"]]
+    assert len(low_stock) > 0
+
+
+def test_generate_dataset_has_shipment_incidents():
+    data = generate_dataset(seed=1, num_orders=200)
+    incidents = [s for s in data["shipments"] if s["incidencia"] is not None]
+    assert len(incidents) > 0
+
+
+def test_generate_dataset_is_deterministic():
+    data_a = generate_dataset(seed=7, num_orders=30)
+    data_b = generate_dataset(seed=7, num_orders=30)
+    assert data_a["customers"] == data_b["customers"]
+    assert data_a["shipments"] == data_b["shipments"]
