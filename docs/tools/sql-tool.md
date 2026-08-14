@@ -8,4 +8,10 @@ Traduce la pregunta del usuario a SQL sobre el esquema logístico
 lectura (`SELECT`) antes de ejecutarla y devuelve resultados tabulares al
 orquestador.
 
+La validación por regex (`is_select_only`) es un filtro best-effort, no una
+garantía completa; la barrera de seguridad real contra escrituras en
+PostgreSQL es la transacción de solo lectura (`postgresql_readonly=True`)
+que abre `SqlTool.run` a nivel de protocolo, la cual PostgreSQL respeta sin
+importar cómo esté disfrazada la query.
+
 Ver esquema completo en `../data-model.md`.

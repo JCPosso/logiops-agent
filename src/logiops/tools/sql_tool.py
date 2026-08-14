@@ -47,6 +47,7 @@ _TOKEN_RE = re.compile(
     r"'(?:[^']|'')*'"  # single-quoted string literal (SQL's '' escape convention)
     r'|"(?:[^"]|"")*"'  # double-quoted identifier
     r"|\[[^\]]*\]"  # bracketed identifier
+    r"|`(?:[^`]|``)*`"  # backtick-quoted identifier (SQLite/MySQL compatibility)
     r"|--[^\n]*"  # line comment
     r"|/\*.*?\*/",  # block comment
     re.DOTALL,
@@ -71,14 +72,26 @@ def _sanitize_for_scan(sql: str) -> str:
     - Single-quoted string literals are replaced with an empty literal (`''`)
       so their contents can't be mistaken for forbidden keywords or stray
       statement-separating semicolons.
-    - Double-quoted and bracketed identifiers are kept as-is: they aren't
-      string content (so nothing needs blanking), but they must still be
-      consumed as a single token so a stray `'` inside one (e.g. `"a'"`)
-      can't desync the scan and get misread as opening/closing an unrelated
-      string literal.
-    - Comments are removed entirely (replaced with `""`, not a space) so a
-      comment can't be used to split a forbidden keyword in two (e.g.
-      `DE/**/LETE`) and evade the word-boundary keyword scan.
+    - Double-quoted, bracketed, and backtick-quoted identifiers are kept
+      as-is: they aren't string content (so nothing needs blanking), but
+      they must still be consumed as a single token so a stray `'` inside
+      one (e.g. `"a'"`, `` `a'` ``) can't desync the scan and get misread as
+      opening/closing an unrelated string literal.
+    - Comments are replaced with a single space (not removed entirely) - a
+      SQL comment is semantically a token separator, so this is what a real
+      SQL engine treats it as. This intentionally still allows
+      comment-obfuscated keyword splits like `DE/**/LETE` to sanitize to
+      "DE LETE" rather than "DELETE": that string isn't valid executable SQL
+      to any real engine in the first place (no engine glues two identifier
+      fragments across a comment into one keyword), so it would fail at
+      execution with a syntax error regardless of what this validator
+      returns - trying to reject it here bought nothing and, when
+      implemented as removing the comment outright, an obfuscation like
+      `DELETE/**/FROM` (already-complete keywords merely separated by a
+      comment, which SQLite parses and executes just fine) collapsed into
+      "DELETEFROM"/"DELETE FROM" in a way that (depending on exact spacing)
+      could dodge the keyword regex - a real, exploitable regression. Hence:
+      space, not empty.
 
     Doing all of this in one combined regex substitution (rather than
     separate passes) is essential: since none of these token kinds can start
@@ -87,22 +100,45 @@ def _sanitize_for_scan(sql: str) -> str:
     blanking strings/identifiers separately lets a stray `--` or `'` inside
     a genuine literal/identifier be misread as starting a different token
     kind, silently erasing real SQL that follows it.
+
+    NOTE - this is a best-effort pre-filter, not a complete guarantee: it
+    does not attempt to tokenize every dialect-specific quoting/comment form
+    that exists across SQL engines (e.g. PostgreSQL dollar-quoted strings
+    `$$...$$`/`$tag$...$tag$`, `E'...'` backslash-escaped literals, or nested
+    block comments). Chasing every such form here is unbounded whack-a-mole.
+    For this project's PostgreSQL deployment, the actual safety boundary
+    against a write is the read-only transaction `SqlTool.run` opens at the
+    protocol level (see its docstring), which refuses any write regardless
+    of whether this regex correctly parsed the query.
     """
 
     def _replace(match: re.Match) -> str:
         text = match.group(0)
         if text.startswith("'"):
             return "''"
-        if text.startswith('"') or text.startswith("["):
+        if text.startswith('"') or text.startswith("[") or text.startswith("`"):
             return text  # identifiers: keep as-is, just tokenized safely
-        return ""  # comment: remove entirely, don't leave a space
+        return " "  # comment: a token separator, not empty string
 
     return _TOKEN_RE.sub(_replace, sql)
 
 
 def is_select_only(sql: str) -> bool:
     """
-    Validate that SQL is a safe, read-only SELECT query.
+    Validate that SQL LOOKS LIKE a safe, read-only SELECT query.
+
+    IMPORTANT - honest framing: this is a best-effort syntactic pre-filter,
+    not a complete safety guarantee. It catches common LLM-generated mutation
+    patterns (plain mutations, semicolon-stacked statements, comment- or
+    CTE-obfuscated mutations, non-blocklisted mutating keywords) but a
+    hand-rolled regex tokenizer can always be one SQL-dialect quoting/comment
+    form behind a real parser (see `_sanitize_for_scan`'s docstring for
+    examples of forms intentionally NOT handled here, e.g. PostgreSQL
+    dollar-quoted strings). For this project's PostgreSQL deployment, the
+    actual safety boundary against a write is the read-only transaction that
+    `SqlTool.run` opens at the protocol level, which PostgreSQL itself
+    enforces regardless of whether this function correctly parsed the query.
+    This function should be treated as defense-in-depth, not the sole guard.
 
     Hardenings:
     1. Strips -- line comments and /* */ block comments
@@ -112,11 +148,13 @@ def is_select_only(sql: str) -> bool:
     4. Expanded forbidden list includes REPLACE, TRUNCATE, EXEC, GRANT, PRAGMA, etc.
     5. Rejects more than one trailing semicolon (e.g. "SELECT 1;;;")
     6. Accepts read-only CTEs (WITH ... SELECT ...) in addition to plain SELECT
-    7. Blanks string literal contents and strips comments in a SINGLE combined
-       pass (see `_sanitize_for_scan`) so that a `--` inside a properly-closed
-       string literal can't be misread as starting a comment and hide a real
-       mutating keyword that follows it, and so values like 'delete' or
-       'call center' aren't false positives
+    7. Blanks string literal contents, tokenizes quoted/bracketed/backtick
+       identifiers, and replaces comments with a token-separating space, all
+       in a SINGLE combined pass (see `_sanitize_for_scan`) so that a stray
+       `--` or `'` inside a properly-closed literal/identifier can't be
+       misread as starting a different token kind and hide a real mutating
+       keyword that follows it, and so values like 'delete' or 'call center'
+       aren't false positives
     """
     # Tokenize comments and string literals together in one pass. Doing this
     # as a single combined regex (instead of stripping comments first and
@@ -168,11 +206,27 @@ class SqlTool:
         return _strip_code_fence(raw)
 
     def run(self, question: str) -> SqlToolResult:
+        """Generate SQL for `question`, validate it, and execute it read-only.
+
+        `is_select_only` is a best-effort syntactic pre-filter (see its
+        docstring) - it is not the real safety boundary. For a PostgreSQL
+        engine, the actual guarantee against a write comes from opening the
+        connection in a read-only transaction at the protocol level
+        (`postgresql_readonly=True`, which issues `SET TRANSACTION READ
+        ONLY`): PostgreSQL itself then refuses any write regardless of
+        whether the query was disguised in a form the regex validator didn't
+        recognize (e.g. dollar-quoted strings, `E'...'` escapes, nested
+        comments). This is not applied to SQLite: SQLAlchemy has no
+        equivalent protocol-level read-only transaction option for it, and
+        this project's SQLite usage is test/dev-only with synthetic data.
+        """
         sql = self.generate_sql(question)
         if not is_select_only(sql):
             raise NotSelectQueryError(f"Generated query is not a read-only SELECT: {sql}")
 
         with self._engine.connect() as conn:
+            if self._engine.dialect.name == "postgresql":
+                conn = conn.execution_options(postgresql_readonly=True)
             result = conn.execute(text(sql))
             rows = [dict(row) for row in result.mappings()]
 

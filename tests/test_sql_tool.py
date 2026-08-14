@@ -56,6 +56,78 @@ def test_sql_tool_rejects_non_select(seeded_engine):
         tool.run("Borra el cliente 1")
 
 
+class FakeDialect:
+    def __init__(self, name: str):
+        self.name = name
+
+
+class FakeResult:
+    def mappings(self):
+        return [{"one": 1}]
+
+
+class FakeConnection:
+    """Records execution_options() calls so tests can assert the real
+    protocol-level read-only-transaction safety boundary (postgresql_readonly)
+    is actually requested, without needing a real PostgreSQL server."""
+
+    def __init__(self):
+        self.execution_options_calls: list[dict] = []
+
+    def execution_options(self, **kwargs):
+        self.execution_options_calls.append(kwargs)
+        return self
+
+    def execute(self, stmt):
+        return FakeResult()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class FakeEngine:
+    def __init__(self, dialect_name: str):
+        self.dialect = FakeDialect(dialect_name)
+        self.last_connection: FakeConnection | None = None
+
+    def connect(self):
+        self.last_connection = FakeConnection()
+        return self.last_connection
+
+
+def test_sql_tool_opens_postgresql_readonly_transaction_for_postgres_engine():
+    """For a PostgreSQL-dialect engine, SqlTool.run must request a read-only
+    transaction at the protocol level (postgresql_readonly=True). This is
+    the real safety boundary against a write - it doesn't depend on
+    is_select_only having parsed the query correctly, so it also closes
+    dialect-specific bypass forms (e.g. dollar-quoted strings) the regex
+    validator doesn't attempt to handle.
+    """
+    engine = FakeEngine("postgresql")
+    tool = SqlTool(engine=engine, llm=FakeLLM("SELECT 1"))
+
+    tool.run("test question")
+
+    assert engine.last_connection is not None
+    assert engine.last_connection.execution_options_calls == [{"postgresql_readonly": True}]
+
+
+def test_sql_tool_does_not_request_postgresql_readonly_for_sqlite_engine():
+    """The postgresql_readonly execution option must only be requested for a
+    postgresql-dialect engine, not for sqlite (which has no equivalent
+    protocol-level option in SQLAlchemy)."""
+    engine = FakeEngine("sqlite")
+    tool = SqlTool(engine=engine, llm=FakeLLM("SELECT 1"))
+
+    tool.run("test question")
+
+    assert engine.last_connection is not None
+    assert engine.last_connection.execution_options_calls == []
+
+
 # Additional tests for security hardening
 def test_is_select_only_rejects_comment_obfuscated_stacked_mutation():
     """Reject mutation hidden in SQL comment (e.g., DE/**/LETE)."""
@@ -137,14 +209,37 @@ def test_is_select_only_rejects_mutation_hidden_by_quote_inside_bracketed_identi
     )
 
 
-def test_is_select_only_rejects_comment_split_keyword_without_semicolon():
-    """Reject a comment-obfuscated keyword (DE/**/LETE) even with no semicolon
-    present, i.e. the single-statement case. Replacing comments with a space
-    instead of removing them entirely would turn "DE/**/LETE" into "DE LETE",
-    which no longer matches the forbidden-keyword word-boundary regex - this
-    must be caught independent of the multi-statement check.
+def test_is_select_only_rejects_comment_obfuscated_complete_keyword():
+    """Reject a mutation where already-complete keywords are merely
+    separated by a comment (e.g. DELETE/**/FROM), which real SQL engines
+    (including SQLite) parse and execute just fine - a comment is
+    semantically a token separator (whitespace), not empty string. This is
+    the live-exploitable case (round-3 security review PoC that actually
+    deleted rows on SQLite): comments must sanitize to a space, not to an
+    empty string, or this collapses into text that can dodge the
+    forbidden-keyword regex.
+
+    Note: `DE/**/LETE FROM customers` (splitting a keyword's own letters
+    mid-word via a comment) is intentionally NOT rejected as a
+    single-statement case any more - no real SQL engine glues two identifier
+    fragments across a comment into one keyword, so that string isn't valid
+    executable SQL to begin with and would fail at execution regardless of
+    what this validator returns. Chasing it here bought nothing while
+    reopening this real bypass, so it was reverted.
     """
-    assert not is_select_only("WITH x AS (SELECT 1) DE/**/LETE FROM customers")
+    assert not is_select_only("WITH x AS (SELECT 1) DELETE/**/FROM customers")
+
+
+def test_is_select_only_rejects_mutation_hidden_by_quote_inside_backtick_identifier():
+    """Reject a mutation that comes after a backtick-quoted identifier
+    containing a stray single quote, for the same desync reason as the
+    double-quoted/bracketed identifier cases above. SQLite (this project's
+    default DATABASE_URL) accepts backtick-quoted identifiers as a
+    MySQL-compatibility feature.
+    """
+    assert not is_select_only(
+        "WITH x AS (SELECT id AS `a'` FROM customers) DELETE FROM customers WHERE nombre <> 'z'"
+    )
 
 
 # Tests for markdown code-fence stripping in LLM output
