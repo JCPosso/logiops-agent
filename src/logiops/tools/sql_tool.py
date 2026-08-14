@@ -34,15 +34,19 @@ class NotSelectQueryError(ValueError):
 
 _CODE_FENCE_RE = re.compile(r"```(?:sql)?\s*\n?(.*?)\n?```", re.DOTALL | re.IGNORECASE)
 
-# Tokenizes string literals and comments in a single left-to-right scan.
-# A string literal and a comment can never start at the same character
-# position (strings start with `'`, comments start with `-` or `/`), so a
-# single combined pattern resolves the ambiguity correctly - unlike running
-# comment-stripping and string-blanking as two separate passes, which lets a
-# `--` inside a properly-closed string literal be misread as starting a real
-# comment and silently erase a real mutating keyword that follows it.
+# Tokenizes string literals, quoted/bracketed identifiers, and comments in a
+# single left-to-right scan. None of these token kinds can start at the same
+# character position as another (strings start with `'`, double-quoted
+# identifiers with `"`, bracketed identifiers with `[`, comments with `-` or
+# `/`), so a single combined pattern resolves the ambiguity correctly -
+# unlike running comment-stripping and string-blanking as separate passes,
+# which lets a stray `--` or `'` inside a properly-closed literal/identifier
+# be misread as starting a real comment or string, silently erasing a real
+# mutating keyword that follows it.
 _TOKEN_RE = re.compile(
-    r"'(?:[^']|'')*'"  # string literal (SQL's '' escape convention)
+    r"'(?:[^']|'')*'"  # single-quoted string literal (SQL's '' escape convention)
+    r'|"(?:[^"]|"")*"'  # double-quoted identifier
+    r"|\[[^\]]*\]"  # bracketed identifier
     r"|--[^\n]*"  # line comment
     r"|/\*.*?\*/",  # block comment
     re.DOTALL,
@@ -61,21 +65,37 @@ def _strip_code_fence(raw: str) -> str:
 
 
 def _sanitize_for_scan(sql: str) -> str:
-    """Blank string literal contents and strip comments in a single combined pass.
+    """Blank string literals, tokenize quoted identifiers, and strip comments
+    in a single combined pass.
 
-    String literals are replaced with an empty literal (`''`) so their
-    contents can't be mistaken for forbidden keywords or stray
-    statement-separating semicolons. Comments are replaced with a single
-    space. Doing both in one regex substitution (rather than two separate
-    passes) avoids a `--` inside a genuine string literal being misread as
-    starting a comment, which would erase real SQL that follows it.
+    - Single-quoted string literals are replaced with an empty literal (`''`)
+      so their contents can't be mistaken for forbidden keywords or stray
+      statement-separating semicolons.
+    - Double-quoted and bracketed identifiers are kept as-is: they aren't
+      string content (so nothing needs blanking), but they must still be
+      consumed as a single token so a stray `'` inside one (e.g. `"a'"`)
+      can't desync the scan and get misread as opening/closing an unrelated
+      string literal.
+    - Comments are removed entirely (replaced with `""`, not a space) so a
+      comment can't be used to split a forbidden keyword in two (e.g.
+      `DE/**/LETE`) and evade the word-boundary keyword scan.
+
+    Doing all of this in one combined regex substitution (rather than
+    separate passes) is essential: since none of these token kinds can start
+    at the same character position as another, a single left-to-right scan
+    resolves the ambiguity correctly, whereas stripping comments and
+    blanking strings/identifiers separately lets a stray `--` or `'` inside
+    a genuine literal/identifier be misread as starting a different token
+    kind, silently erasing real SQL that follows it.
     """
 
     def _replace(match: re.Match) -> str:
         text = match.group(0)
         if text.startswith("'"):
             return "''"
-        return " "
+        if text.startswith('"') or text.startswith("["):
+            return text  # identifiers: keep as-is, just tokenized safely
+        return ""  # comment: remove entirely, don't leave a space
 
     return _TOKEN_RE.sub(_replace, sql)
 
