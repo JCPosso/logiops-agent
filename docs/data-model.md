@@ -8,7 +8,7 @@ retrasos intencionales.
 ```
 customers   (id, nombre, ciudad, tipo_cliente)
 warehouses  (id, nombre, ciudad, capacidad)
-inventory   (id, warehouse_id, sku, producto, stock, stock_minimo)
+inventory   (id, warehouse_id, sku, producto, stock, stock_minimo, precio_unitario)
 carriers    (id, nombre, zona_cobertura, sla_horas_entrega)
 orders      (id, customer_id, fecha, estado, total)
 order_items (id, order_id, sku, cantidad)

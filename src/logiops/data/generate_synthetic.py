@@ -70,6 +70,7 @@ def generate_dataset(
                 "producto": f"{random.choice(PRODUCT_CATEGORIES)} {fake.word().capitalize()}",
                 "stock": stock,
                 "stock_minimo": stock_minimo,
+                "precio_unitario": round(random.uniform(10000, 300000), 2),
             }
         )
 
@@ -105,8 +106,7 @@ def generate_dataset(
         for _ in range(random.randint(1, 4)):
             sku_row = random.choice(inventory)
             cantidad = random.randint(1, 5)
-            price = round(random.uniform(10000, 300000), 2)
-            total += price * cantidad
+            total += sku_row["precio_unitario"] * cantidad
             order_items.append(
                 {"id": item_id, "order_id": order_id, "sku": sku_row["sku"], "cantidad": cantidad}
             )

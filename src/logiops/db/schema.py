@@ -26,6 +26,7 @@ inventory = Table(
     Column("producto", String, nullable=False),
     Column("stock", Integer, nullable=False),
     Column("stock_minimo", Integer, nullable=False),
+    Column("precio_unitario", Float, nullable=False),
 )
 
 carriers = Table(

@@ -62,3 +62,27 @@ def test_generate_dataset_shipments_mostly_match_carrier_coverage():
 
     ratio = matches / len(data["shipments"])
     assert ratio >= 0.9
+
+
+def test_generate_dataset_inventory_has_unit_price():
+    data = generate_dataset(seed=1, num_skus=10)
+    for row in data["inventory"]:
+        assert row["precio_unitario"] > 0
+
+
+def test_generate_dataset_order_total_matches_items_and_prices():
+    data = generate_dataset(seed=1, num_customers=20, num_orders=50, num_skus=10)
+    price_by_sku = {row["sku"]: row["precio_unitario"] for row in data["inventory"]}
+    items_by_order = {}
+    for item in data["order_items"]:
+        items_by_order.setdefault(item["order_id"], []).append(item)
+
+    for order in data["orders"]:
+        expected_total = round(
+            sum(
+                price_by_sku[item["sku"]] * item["cantidad"]
+                for item in items_by_order.get(order["id"], [])
+            ),
+            2,
+        )
+        assert order["total"] == expected_total
