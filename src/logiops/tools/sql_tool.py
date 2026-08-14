@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import text
@@ -32,11 +33,41 @@ class NotSelectQueryError(ValueError):
 
 
 def is_select_only(sql: str) -> bool:
-    normalized = sql.strip().strip(";").strip().lower()
-    if not normalized.startswith("select"):
+    """
+    Validate that SQL is a safe, read-only SELECT query.
+
+    Hardenings:
+    1. Strips -- line comments and /* */ block comments
+    2. Rejects multiple statements (semicolon before end means stacked statement)
+    3. Uses word-boundary regex to match forbidden keywords (fixes false positives
+       like "created_at" matching "create" substring)
+    4. Expanded forbidden list includes REPLACE, TRUNCATE, EXEC, GRANT, PRAGMA, etc.
+    """
+    # Strip comments first to remove obfuscation like DE/**/LETE
+    # Remove /* ... */ block comments
+    sql_no_block_comments = re.sub(r'/\*.*?\*/', '', sql, flags=re.DOTALL)
+    # Remove -- line comments
+    sql_no_comments = re.sub(r'--.*$', '', sql_no_block_comments, flags=re.MULTILINE)
+
+    # Strip whitespace and check for multiple statements
+    # Only allow at most one semicolon, and only as trailing character
+    stripped = sql_no_comments.strip().rstrip(";").strip()
+
+    # Check if there's any semicolon left (indicates a second statement)
+    if ";" in stripped:
         return False
-    forbidden = ["insert", "update", "delete", "drop", "alter", "create"]
-    return not any(word in normalized for word in forbidden)
+
+    # Must start with SELECT (case-insensitive)
+    if not stripped.lower().startswith("select"):
+        return False
+
+    # Check for forbidden keywords using word boundaries (case-insensitive)
+    # Expanded list includes REPLACE, TRUNCATE, EXEC, EXECUTE, GRANT, REVOKE, ATTACH, PRAGMA, VACUUM, MERGE, CALL
+    forbidden_pattern = r'\b(insert|update|delete|drop|alter|create|replace|truncate|exec|execute|grant|revoke|attach|pragma|vacuum|merge|call)\b'
+    if re.search(forbidden_pattern, stripped, flags=re.IGNORECASE):
+        return False
+
+    return True
 
 
 @dataclass
