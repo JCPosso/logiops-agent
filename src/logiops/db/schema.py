@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Float, Integer, MetaData, String, Table
+from sqlalchemy import Column, Float, ForeignKey, Integer, MetaData, String, Table
 
 metadata = MetaData()
 
@@ -21,7 +21,7 @@ warehouses = Table(
 inventory = Table(
     "inventory", metadata,
     Column("id", Integer, primary_key=True),
-    Column("warehouse_id", Integer, nullable=False),
+    Column("warehouse_id", Integer, ForeignKey("warehouses.id"), nullable=False),
     Column("sku", String, nullable=False),
     Column("producto", String, nullable=False),
     Column("stock", Integer, nullable=False),
@@ -39,7 +39,7 @@ carriers = Table(
 orders = Table(
     "orders", metadata,
     Column("id", Integer, primary_key=True),
-    Column("customer_id", Integer, nullable=False),
+    Column("customer_id", Integer, ForeignKey("customers.id"), nullable=False),
     Column("fecha", String, nullable=False),
     Column("estado", String, nullable=False),
     Column("total", Float, nullable=False),
@@ -48,7 +48,7 @@ orders = Table(
 order_items = Table(
     "order_items", metadata,
     Column("id", Integer, primary_key=True),
-    Column("order_id", Integer, nullable=False),
+    Column("order_id", Integer, ForeignKey("orders.id"), nullable=False),
     Column("sku", String, nullable=False),
     Column("cantidad", Integer, nullable=False),
 )
@@ -56,9 +56,9 @@ order_items = Table(
 shipments = Table(
     "shipments", metadata,
     Column("id", Integer, primary_key=True),
-    Column("order_id", Integer, nullable=False),
-    Column("carrier_id", Integer, nullable=False),
-    Column("warehouse_id", Integer, nullable=False),
+    Column("order_id", Integer, ForeignKey("orders.id"), nullable=False),
+    Column("carrier_id", Integer, ForeignKey("carriers.id"), nullable=False),
+    Column("warehouse_id", Integer, ForeignKey("warehouses.id"), nullable=False),
     Column("estado", String, nullable=False),
     Column("fecha_despacho", String, nullable=False),
     Column("fecha_estimada", String, nullable=False),
