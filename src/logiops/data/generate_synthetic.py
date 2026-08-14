@@ -7,7 +7,13 @@ from faker import Faker
 
 CITIES = ["Bogotá", "Medellín", "Cali", "Barranquilla", "Bucaramanga"]
 PRODUCT_CATEGORIES = ["Electrónica", "Hogar", "Ropa", "Deportes", "Juguetes"]
-CARRIER_NAMES = ["TransAndes", "RapidoYa", "CargoExpress", "LogiCol", "FlechaSur"]
+CARRIERS = [
+    {"nombre": "TransAndes", "zona_cobertura": "Bogotá", "sla_horas_entrega": 24},
+    {"nombre": "RapidoYa", "zona_cobertura": "Medellín", "sla_horas_entrega": 48},
+    {"nombre": "CargoExpress", "zona_cobertura": "Cali", "sla_horas_entrega": 72},
+    {"nombre": "LogiCol", "zona_cobertura": "Barranquilla", "sla_horas_entrega": 48},
+    {"nombre": "FlechaSur", "zona_cobertura": "Bucaramanga", "sla_horas_entrega": 72},
+]
 ORDER_STATUSES = ["pendiente", "en_proceso", "enviado", "entregado", "cancelado"]
 
 
@@ -58,11 +64,11 @@ def generate_dataset(
     carriers = [
         {
             "id": i,
-            "nombre": name,
-            "zona_cobertura": random.choice(CITIES),
-            "sla_horas_entrega": random.choice([24, 48, 72]),
+            "nombre": c["nombre"],
+            "zona_cobertura": c["zona_cobertura"],
+            "sla_horas_entrega": c["sla_horas_entrega"],
         }
-        for i, name in enumerate(CARRIER_NAMES, start=1)
+        for i, c in enumerate(CARRIERS, start=1)
     ]
 
     orders = []
