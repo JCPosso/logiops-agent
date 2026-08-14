@@ -23,13 +23,13 @@ class FakeSqlTool:
         return self._mapping[question]
 
 
-def test_evaluate_rag_computes_precision_at_k():
+def test_evaluate_rag_computes_hit_rate_at_k():
     mapping = {case["question"]: case["expected_source"] for case in RAG_EVAL_SET}
     rag_tool = FakeRagTool(mapping)
 
     metrics = evaluate_rag(rag_tool)
 
-    assert metrics["precision_at_k"] == 1.0
+    assert metrics["hit_rate_at_k"] == 1.0
     assert metrics["total"] == len(RAG_EVAL_SET)
 
 
@@ -43,4 +43,17 @@ def test_evaluate_sql_computes_valid_sql_rate():
     metrics = evaluate_sql(sql_tool)
 
     assert metrics["valid_sql_rate"] == 1.0
+    assert metrics["total"] == len(SQL_EVAL_SET)
+
+
+def test_evaluate_sql_excludes_non_select_statements():
+    mapping = {
+        "¿Cuántos clientes hay registrados?": "DELETE FROM customers",
+        "¿Qué transportistas cubren Bogotá?": "SELECT * FROM carriers WHERE zona_cobertura = 'Bogotá'",
+    }
+    sql_tool = FakeSqlTool(mapping)
+
+    metrics = evaluate_sql(sql_tool)
+
+    assert metrics["valid_sql_rate"] == 0.5
     assert metrics["total"] == len(SQL_EVAL_SET)
