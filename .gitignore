@@ -31,6 +31,7 @@ docker-compose.override.yml
 
 # Dev process
 .claude/
+.superpowers/
 
 # Logs
 *.log
