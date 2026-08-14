@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+streamlit
+langgraph
+langchain
+langchain-openai
+chromadb
+sentence-transformers
+sqlalchemy
+psycopg2-binary
+faker
+pydantic
+pydantic-settings
+requests
+pytest
+pytest-mock
+httpx
