@@ -42,3 +42,23 @@ def test_generate_dataset_is_deterministic():
 def test_generate_dataset_rejects_non_positive_counts(kwargs):
     with pytest.raises(ValueError):
         generate_dataset(**kwargs)
+
+
+def test_generate_dataset_shipments_mostly_match_carrier_coverage():
+    data = generate_dataset(seed=1, num_orders=200)
+    customer_city_by_id = {c["id"]: c["ciudad"] for c in data["customers"]}
+    order_customer_by_id = {o["id"]: o["customer_id"] for o in data["orders"]}
+    carrier_zone_by_id = {c["id"]: c["zona_cobertura"] for c in data["carriers"]}
+
+    assert data["shipments"], "expected at least one shipment for this seed/order count"
+
+    matches = 0
+    for shipment in data["shipments"]:
+        customer_id = order_customer_by_id[shipment["order_id"]]
+        customer_city = customer_city_by_id[customer_id]
+        carrier_zone = carrier_zone_by_id[shipment["carrier_id"]]
+        if carrier_zone == customer_city:
+            matches += 1
+
+    ratio = matches / len(data["shipments"])
+    assert ratio >= 0.9

@@ -17,6 +17,11 @@ CARRIERS = [
 ORDER_STATUSES = ["pendiente", "en_proceso", "enviado", "entregado", "cancelado"]
 
 
+def _carrier_for_city(carriers: list[dict], city: str) -> dict:
+    matching = [c for c in carriers if c["zona_cobertura"] == city]
+    return random.choice(matching) if matching else random.choice(carriers)
+
+
 def generate_dataset(
     seed: int = 42,
     num_customers: int = 200,
@@ -109,7 +114,7 @@ def generate_dataset(
         orders[-1]["total"] = round(total, 2)
 
         if status in ("enviado", "entregado"):
-            carrier = random.choice(carriers)
+            carrier = _carrier_for_city(carriers, customer["ciudad"])
             warehouse = random.choice(warehouses)
             dispatch = order_date + timedelta(hours=random.randint(1, 12))
             estimated = dispatch + timedelta(hours=carrier["sla_horas_entrega"])
