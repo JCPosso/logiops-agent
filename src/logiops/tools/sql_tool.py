@@ -34,11 +34,19 @@ class NotSelectQueryError(ValueError):
 
 _CODE_FENCE_RE = re.compile(r"```(?:sql)?\s*\n?(.*?)\n?```", re.DOTALL | re.IGNORECASE)
 
-# Matches SQL single-quoted string literals, honoring the standard '' escape
-# convention (e.g. 'don''t'). Used only to blank out literal contents before
-# scanning for forbidden keywords / stray semicolons - never for the
-# startswith("select"/"with") check.
-_STRING_LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
+# Tokenizes string literals and comments in a single left-to-right scan.
+# A string literal and a comment can never start at the same character
+# position (strings start with `'`, comments start with `-` or `/`), so a
+# single combined pattern resolves the ambiguity correctly - unlike running
+# comment-stripping and string-blanking as two separate passes, which lets a
+# `--` inside a properly-closed string literal be misread as starting a real
+# comment and silently erase a real mutating keyword that follows it.
+_TOKEN_RE = re.compile(
+    r"'(?:[^']|'')*'"  # string literal (SQL's '' escape convention)
+    r"|--[^\n]*"  # line comment
+    r"|/\*.*?\*/",  # block comment
+    re.DOTALL,
+)
 
 
 def _strip_code_fence(raw: str) -> str:
@@ -52,14 +60,24 @@ def _strip_code_fence(raw: str) -> str:
     return match.group(1).strip() if match else raw
 
 
-def _blank_string_literals(sql: str) -> str:
-    """Replace the contents of single-quoted string literals with an empty literal.
+def _sanitize_for_scan(sql: str) -> str:
+    """Blank string literal contents and strip comments in a single combined pass.
 
-    This prevents forbidden-keyword and stray-semicolon detection from
-    triggering on legitimate values inside string literals (e.g. a WHERE
-    clause filtering on estado = 'call center').
+    String literals are replaced with an empty literal (`''`) so their
+    contents can't be mistaken for forbidden keywords or stray
+    statement-separating semicolons. Comments are replaced with a single
+    space. Doing both in one regex substitution (rather than two separate
+    passes) avoids a `--` inside a genuine string literal being misread as
+    starting a comment, which would erase real SQL that follows it.
     """
-    return _STRING_LITERAL_RE.sub("''", sql)
+
+    def _replace(match: re.Match) -> str:
+        text = match.group(0)
+        if text.startswith("'"):
+            return "''"
+        return " "
+
+    return _TOKEN_RE.sub(_replace, sql)
 
 
 def is_select_only(sql: str) -> bool:
@@ -74,19 +92,18 @@ def is_select_only(sql: str) -> bool:
     4. Expanded forbidden list includes REPLACE, TRUNCATE, EXEC, GRANT, PRAGMA, etc.
     5. Rejects more than one trailing semicolon (e.g. "SELECT 1;;;")
     6. Accepts read-only CTEs (WITH ... SELECT ...) in addition to plain SELECT
-    7. Blanks out single-quoted string literal contents before the keyword/
-       semicolon scan so values like 'delete' or 'call center' aren't false
-       positives
+    7. Blanks string literal contents and strips comments in a SINGLE combined
+       pass (see `_sanitize_for_scan`) so that a `--` inside a properly-closed
+       string literal can't be misread as starting a comment and hide a real
+       mutating keyword that follows it, and so values like 'delete' or
+       'call center' aren't false positives
     """
-    # Strip comments first to remove obfuscation like DE/**/LETE
-    # Remove /* ... */ block comments
-    sql_no_block_comments = re.sub(r'/\*.*?\*/', '', sql, flags=re.DOTALL)
-    # Remove -- line comments
-    sql_no_comments = re.sub(r'--.*$', '', sql_no_block_comments, flags=re.MULTILINE)
-
-    # Blank out string literal contents so their contents can't be mistaken for
-    # forbidden keywords or stray statement-separating semicolons.
-    scan_target = _blank_string_literals(sql_no_comments)
+    # Tokenize comments and string literals together in one pass. Doing this
+    # as a single combined regex (instead of stripping comments first and
+    # then blanking strings as two separate passes) is essential: since a
+    # string and a comment can never start at the same position, one pass
+    # resolves the ambiguity correctly with no ordering bug.
+    scan_target = _sanitize_for_scan(sql)
 
     # Strip whitespace and remove at most one trailing semicolon.
     stripped = scan_target.strip()

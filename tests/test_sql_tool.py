@@ -101,6 +101,19 @@ def test_is_select_only_rejects_mutation_with_string_literal():
     assert not is_select_only("SELECT 1; DELETE FROM customers WHERE nombre = 'test'")
 
 
+def test_is_select_only_rejects_mutation_hidden_by_comment_marker_inside_string():
+    """Reject a mutation that comes after a string literal containing a `--`
+    marker. A naive comment-stripping-then-string-blanking pipeline would
+    treat the `--` inside the properly-closed string literal as starting a
+    real comment and erase the real DELETE that follows, causing a false
+    accept. See: security review PoC that actually deleted a row via
+    SqlTool.run against a seeded in-memory engine.
+    """
+    assert not is_select_only(
+        "WITH x AS (SELECT 'z -- ' FROM customers) DELETE FROM customers WHERE nombre = 'z'"
+    )
+
+
 # Tests for markdown code-fence stripping in LLM output
 def test_strip_code_fence_removes_sql_fenced_block():
     fenced = "```sql\nSELECT 1\n```"
