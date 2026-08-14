@@ -1,6 +1,6 @@
 # SQL Tool
 
-> Status: design phase — see `specs/2026-08-14-logiops-agent-design.md` for the full spec.
+> Status: implemented — see `specs/2026-08-14-logiops-agent-design.md` for the design history.
 
 Traduce la pregunta del usuario a SQL sobre el esquema logístico
 (`customers`, `warehouses`, `inventory`, `carriers`, `orders`,

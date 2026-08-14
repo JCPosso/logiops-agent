@@ -1,6 +1,6 @@
 # Data Model
 
-> Status: design phase — see `specs/2026-08-14-logiops-agent-design.md` for the full spec.
+> Status: implemented — see `specs/2026-08-14-logiops-agent-design.md` for the design history.
 
 Datos sintéticos (Python + Faker), generados una sola vez con incidencias y
 retrasos intencionales.
