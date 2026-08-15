@@ -1,4 +1,5 @@
 # tests/test_api.py
+import pytest
 from fastapi.testclient import TestClient
 
 from logiops.api.main import app, get_agent
@@ -13,9 +14,18 @@ class FakeAgent:
         return {"answer": "Respuesta de prueba", "sources": ["sla.md", "database"]}
 
 
-def test_chat_endpoint_returns_answer_and_sources():
+@pytest.fixture
+def override_agent():
+    def _apply(fake_agent):
+        app.dependency_overrides[get_agent] = lambda: fake_agent
+
+    yield _apply
+    app.dependency_overrides.clear()
+
+
+def test_chat_endpoint_returns_answer_and_sources(override_agent):
     fake_agent = FakeAgent()
-    app.dependency_overrides[get_agent] = lambda: fake_agent
+    override_agent(fake_agent)
     client = TestClient(app)
 
     response = client.post("/chat", json={"question": "¿Dónde está mi pedido?"})
@@ -26,12 +36,10 @@ def test_chat_endpoint_returns_answer_and_sources():
     assert body["sources"] == ["sla.md", "database"]
     assert "conversation_id" in body
 
-    app.dependency_overrides.clear()
 
-
-def test_chat_endpoint_reuses_conversation_id():
+def test_chat_endpoint_reuses_conversation_id(override_agent):
     fake_agent = FakeAgent()
-    app.dependency_overrides[get_agent] = lambda: fake_agent
+    override_agent(fake_agent)
     client = TestClient(app)
 
     first = client.post("/chat", json={"question": "primera pregunta"}).json()
@@ -45,4 +53,21 @@ def test_chat_endpoint_reuses_conversation_id():
         {"question": "primera pregunta", "answer": "Respuesta de prueba"}
     ]
 
-    app.dependency_overrides.clear()
+
+def test_chat_conversation_history_capped_at_max_turns(override_agent):
+    fake_agent = FakeAgent()
+    override_agent(fake_agent)
+    client = TestClient(app)
+
+    conversation_id = None
+    for i in range(25):
+        payload = {"question": f"pregunta {i}"}
+        if conversation_id:
+            payload["conversation_id"] = conversation_id
+        response = client.post("/chat", json=payload).json()
+        conversation_id = response["conversation_id"]
+
+    last_history = fake_agent.received_states[-1]["history"]
+    assert len(last_history) == 20
+    assert last_history[0]["question"] == "pregunta 4"
+    assert last_history[-1]["question"] == "pregunta 23"
