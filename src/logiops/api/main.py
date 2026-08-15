@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from functools import lru_cache
 
 from fastapi import Depends, FastAPI
@@ -17,7 +18,12 @@ from logiops.tools.sql_tool import SqlTool
 
 app = FastAPI(title="LogiOps Agent")
 
-_conversations: dict[str, list[dict]] = {}
+MAX_TURNS_PER_CONVERSATION = 20
+
+# Caps memory/prompt growth for a single very long conversation. This does NOT
+# bound the number of distinct conversations tracked in this dict, which is
+# left unbounded (acceptable for a single-user demo).
+_conversations: dict[str, deque] = {}
 
 
 class ChatRequest(BaseModel):
@@ -49,18 +55,18 @@ def get_agent():
 @app.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest, agent=Depends(get_agent)) -> ChatResponse:
     conversation_id = request.conversation_id or str(uuid.uuid4())
-    # Copy the stored history before passing it downstream: the same list object
+    # Copy the stored history before passing it downstream: the same deque object
     # backs `_conversations[conversation_id]`, and appending to it below would
-    # otherwise retroactively mutate the history dict already handed to the agent.
-    history = list(_conversations.get(conversation_id, []))
+    # otherwise retroactively mutate the history already handed to the agent.
+    history = list(_conversations.get(conversation_id, deque(maxlen=MAX_TURNS_PER_CONVERSATION)))
 
     result = agent.invoke(
         {"conversation_id": conversation_id, "question": request.question, "history": history}
     )
 
-    _conversations.setdefault(conversation_id, []).append(
-        {"question": request.question, "answer": result["answer"]}
-    )
+    _conversations.setdefault(
+        conversation_id, deque(maxlen=MAX_TURNS_PER_CONVERSATION)
+    ).append({"question": request.question, "answer": result["answer"]})
 
     return ChatResponse(
         conversation_id=conversation_id,
