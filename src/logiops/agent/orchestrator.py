@@ -114,8 +114,11 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
         ) or "N/A"
 
         sources = [r["source"] for r in state.get("rag_results", [])]
-        if state.get("sql_result"):
+        if state.get("sql_result") and state["sql_result"].get("rows"):
             sources.append("database")
+        # Multiple RAG chunks commonly come from the same source file; collapse
+        # duplicates while preserving first-seen order for display.
+        sources = list(dict.fromkeys(sources))
 
         prompt = SYNTHESIS_PROMPT.format(
             question=state["question"],

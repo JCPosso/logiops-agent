@@ -62,6 +62,35 @@ class FailingSqlTool:
         raise RuntimeError("database is unreachable")
 
 
+class FakeRagToolDuplicateSource:
+    def __init__(self):
+        self.calls = 0
+
+    def query(self, question, k=3):
+        self.calls += 1
+
+        class Result:
+            text = "TransAndes entrega en 24 horas."
+            source = "sla_transportistas.md"
+            score = 0.9
+
+        return [Result(), Result(), Result()]
+
+
+class FakeSqlToolEmptyRows:
+    def __init__(self):
+        self.calls = 0
+
+    def run(self, question):
+        self.calls += 1
+
+        class Result:
+            sql = "SELECT estado FROM shipments WHERE order_id = 9999"
+            rows = []
+
+        return Result()
+
+
 class FakeEscalationTool:
     def __init__(self):
         self.calls = []
@@ -237,3 +266,29 @@ def test_escalation_notice_preserved_when_synthesis_fails_after_escalation():
     assert len(escalation_tool.calls) == 1
     assert result["synthesis_error"] == "LLM provider error"
     assert "escalado a un agente humano" in result["answer"]
+
+
+def test_orchestrator_deduplicates_sources_from_repeated_rag_chunks():
+    llm = FakeLLM(responses=["rag", "Respuesta con fuentes duplicadas."])
+    agent = build_orchestrator(
+        llm, FakeRagToolDuplicateSource(), FakeSqlTool(), FakeEscalationTool(), make_settings()
+    )
+
+    result = agent.invoke(
+        {"conversation_id": "conv-12", "question": "¿Cuál es el SLA de TransAndes?", "history": []}
+    )
+
+    assert result["sources"].count("sla_transportistas.md") == 1
+
+
+def test_orchestrator_excludes_database_source_when_sql_returns_no_rows():
+    llm = FakeLLM(responses=["sql", "No se encontraron resultados."])
+    agent = build_orchestrator(
+        llm, FakeRagTool(), FakeSqlToolEmptyRows(), FakeEscalationTool(), make_settings()
+    )
+
+    result = agent.invoke(
+        {"conversation_id": "conv-13", "question": "¿Cuántos pedidos hay del cliente 9999?", "history": []}
+    )
+
+    assert "database" not in result["sources"]
