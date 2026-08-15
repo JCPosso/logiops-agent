@@ -12,6 +12,8 @@ COLLECTION_NAME = "logiops_docs"
 
 
 def _chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list[str]:
+    if overlap >= chunk_size:
+        raise ValueError("overlap must be smaller than chunk_size")
     chunks = []
     start = 0
     while start < len(text):
@@ -30,6 +32,7 @@ class RagResult:
 
 class RagTool:
     def __init__(self, persist_dir: str, embedding_model: str = "all-MiniLM-L6-v2"):
+        """Open (or create) a persistent Chroma-backed vector store for RAG document retrieval."""
         self._client = chromadb.PersistentClient(path=persist_dir)
         self._embedder = embedding_functions.SentenceTransformerEmbeddingFunction(
             model_name=embedding_model
@@ -39,6 +42,7 @@ class RagTool:
         )
 
     def ingest_directory(self, docs_dir: str = DOCS_DIR) -> int:
+        """Ingest all markdown documents in docs_dir into the vector store, returning the number of chunks indexed."""
         ids, documents, metadatas = [], [], []
         for path in sorted(glob.glob(os.path.join(docs_dir, "*.md"))):
             source = os.path.basename(path)
@@ -54,6 +58,7 @@ class RagTool:
         return len(documents)
 
     def query(self, question: str, k: int = 3) -> list[RagResult]:
+        """Return the k most relevant document chunks for question, ranked by similarity score."""
         results = self._collection.query(query_texts=[question], n_results=k)
         output = []
         for text, metadata, distance in zip(
