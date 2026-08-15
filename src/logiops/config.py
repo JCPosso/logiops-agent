@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./logiops.db"
     chroma_persist_dir: str = "./data/chroma"
     confidence_threshold: float = 0.55
+    escalation_log_path: str = "./data/escalations.jsonl"
 
 
 def get_settings() -> Settings:

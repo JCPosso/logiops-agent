@@ -42,7 +42,7 @@ def get_agent():
     llm = get_chat_model(settings)
     rag_tool = RagTool(persist_dir=settings.chroma_persist_dir)
     sql_tool = SqlTool(engine=get_engine(settings.database_url), llm=llm)
-    escalation_tool = EscalationTool(log_path="./data/escalations.jsonl")
+    escalation_tool = EscalationTool(log_path=settings.escalation_log_path)
     return build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings)
 
 
