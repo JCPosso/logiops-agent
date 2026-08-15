@@ -13,5 +13,8 @@ class AgentState(TypedDict, total=False):
     sql_result: dict | None
     sql_error: str
     escalated: bool
+    escalation_reason: str
+    route_error: str
+    synthesis_error: str
     answer: str
     sources: list[str]

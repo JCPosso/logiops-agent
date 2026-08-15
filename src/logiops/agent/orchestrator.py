@@ -24,24 +24,32 @@ Respuesta:"""
 
 def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
     def route_node(state: AgentState) -> AgentState:
-        tools = decide_tools(llm, state["question"])
+        try:
+            tools = decide_tools(llm, state["question"])
+        except Exception as exc:
+            # An LLM/network failure here must not crash the whole graph or
+            # surface as an unhandled 500 from the API (see api/main.py).
+            # Fall back to the same safe default decide_tools uses when it
+            # cannot parse a response.
+            return {**state, "tool_calls": ["escalate"], "route_error": str(exc)}
         return {**state, "tool_calls": tools}
 
     def rag_node(state: AgentState) -> AgentState:
-        if "rag" not in state["tool_calls"]:
+        if "rag" not in state.get("tool_calls", []):
             return state
         try:
             results = rag_tool.query(state["question"])
             low_confidence = not results or max(r.score for r in results) < settings.confidence_threshold
-            tool_calls = (
-                state["tool_calls"]
-                if not low_confidence
-                else list(dict.fromkeys([*state["tool_calls"], "escalate"]))
-            )
+            update = {}
+            tool_calls = state.get("tool_calls", [])
+            if low_confidence:
+                tool_calls = list(dict.fromkeys([*tool_calls, "escalate"]))
+                update["escalation_reason"] = "low RAG confidence"
             return {
                 **state,
                 "rag_results": [{"text": r.text, "source": r.source} for r in results],
                 "tool_calls": tool_calls,
+                **update,
             }
         except Exception as exc:
             # Degrade gracefully: a tool failure should not crash the whole graph
@@ -49,7 +57,7 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
             return {**state, "rag_results": [], "rag_error": str(exc)}
 
     def sql_node(state: AgentState) -> AgentState:
-        if "sql" not in state["tool_calls"]:
+        if "sql" not in state.get("tool_calls", []):
             return state
         try:
             result = sql_tool.run(state["question"])
@@ -60,23 +68,44 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
             return {**state, "sql_result": None, "sql_error": str(exc)}
 
     def escalate_node(state: AgentState) -> AgentState:
-        if "escalate" not in state["tool_calls"]:
+        if "escalate" not in state.get("tool_calls", []):
             return {**state, "escalated": False}
         escalation_tool.escalate(
-            reason="tool router marked this question for escalation",
+            reason=state.get("escalation_reason", "tool router marked this question for escalation"),
             question=state["question"],
             conversation_id=state["conversation_id"],
         )
         return {**state, "escalated": True}
 
     def synthesize_node(state: AgentState) -> AgentState:
-        rag_context = "\n".join(
-            f"[{r['source']}] {r['text']}" for r in state.get("rag_results", [])
-        ) or "N/A"
-        sql_context = str((state.get("sql_result") or {}).get("rows", [])) or "N/A"
+        rag_error = state.get("rag_error")
+        sql_error = state.get("sql_error")
+
+        if state.get("rag_results"):
+            rag_context = "\n".join(
+                f"[{r['source']}] {r['text']}" for r in state["rag_results"]
+            )
+        elif rag_error:
+            rag_context = f"Error al consultar documentos: {rag_error}"
+        else:
+            rag_context = "N/A"
+
+        sql_result = state.get("sql_result")
+        if sql_result:
+            sql_context = str(sql_result.get("rows", []))
+        elif sql_error:
+            sql_context = f"Error al consultar base de datos: {sql_error}"
+        else:
+            sql_context = "N/A"
+
+        recent_history = state.get("history", [])[-5:]
         history_context = "\n".join(
-            f"Usuario: {h['question']}\nAgente: {h['answer']}" for h in state.get("history", [])
+            f"Usuario: {h['question']}\nAgente: {h['answer']}" for h in recent_history
         ) or "N/A"
+
+        sources = [r["source"] for r in state.get("rag_results", [])]
+        if state.get("sql_result"):
+            sources.append("database")
 
         prompt = SYNTHESIS_PROMPT.format(
             question=state["question"],
@@ -84,11 +113,17 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
             sql_context=sql_context,
             history_context=history_context,
         )
-        answer = llm.invoke(prompt).content
+        try:
+            answer = llm.invoke(prompt).content
+        except Exception as exc:
+            # An LLM/network failure here must not crash the whole graph or
+            # surface as an unhandled 500 from the API (see api/main.py).
+            answer = (
+                "No se pudo generar una respuesta debido a un error del "
+                "proveedor de IA. Por favor intenta de nuevo."
+            )
+            return {**state, "answer": answer, "sources": sources, "synthesis_error": str(exc)}
 
-        sources = [r["source"] for r in state.get("rag_results", [])]
-        if state.get("sql_result"):
-            sources.append("database")
         if state.get("escalated"):
             answer += "\n\nEste caso fue escalado a un agente humano."
 
