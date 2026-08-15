@@ -21,6 +21,12 @@ Información de base de datos:
 
 Respuesta:"""
 
+# How far below the top RAG match's score a chunk can be and still be treated
+# as relevant enough to show the LLM / cite as a source. This corpus is tiny
+# (a handful of chunks per document), so a plain top-k retrieval otherwise
+# pulls in a chunk from nearly every document regardless of relevance.
+RAG_RELEVANCE_MARGIN = 0.03
+
 
 def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
     def route_node(state: AgentState) -> AgentState:
@@ -45,6 +51,11 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
         try:
             results = rag_tool.query(state["question"])
             low_confidence = not results or max(r.score for r in results) < settings.confidence_threshold
+            if results:
+                top_score = max(r.score for r in results)
+                relevant_results = [r for r in results if r.score >= top_score - RAG_RELEVANCE_MARGIN]
+            else:
+                relevant_results = []
             update = {}
             tool_calls = state.get("tool_calls", [])
             if low_confidence:
@@ -57,7 +68,7 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
                 tool_calls = list(dict.fromkeys([*tool_calls, "escalate"]))
             return {
                 **state,
-                "rag_results": [{"text": r.text, "source": r.source} for r in results],
+                "rag_results": [{"text": r.text, "source": r.source} for r in relevant_results],
                 "tool_calls": tool_calls,
                 **update,
             }
@@ -102,7 +113,10 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
 
         sql_result = state.get("sql_result")
         if sql_result:
-            sql_context = str(sql_result.get("rows", []))
+            sql_context = (
+                f"SQL ejecutado: {sql_result.get('sql', '')}\n"
+                f"Resultados: {sql_result.get('rows', [])}"
+            )
         elif sql_error:
             sql_context = f"Error al consultar base de datos: {sql_error}"
         else:

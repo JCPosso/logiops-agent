@@ -91,6 +91,34 @@ class FakeSqlToolEmptyRows:
         return Result()
 
 
+class FakeRagToolMixedRelevance:
+    """Returns one clearly-relevant chunk and two much weaker ones, mimicking
+    a tiny corpus where top-k retrieval pulls in unrelated documents."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def query(self, question, k=3):
+        self.calls += 1
+
+        class Strong:
+            text = "Plazo de devolución: 15 días."
+            source = "politicas_devolucion.md"
+            score = 0.54
+
+        class Weak1:
+            text = "TransAndes entrega en 24 horas."
+            source = "sla_transportistas.md"
+            score = 0.49
+
+        class Weak2:
+            text = "Notificar al cliente en menos de 4 horas."
+            source = "manual_excepciones.md"
+            score = 0.485
+
+        return [Strong(), Weak1(), Weak2()]
+
+
 class FakeEscalationTool:
     def __init__(self):
         self.calls = []
@@ -292,3 +320,33 @@ def test_orchestrator_excludes_database_source_when_sql_returns_no_rows():
     )
 
     assert "database" not in result["sources"]
+
+
+def test_synthesize_prompt_includes_generated_sql():
+    llm = FakeLLM(responses=["sql", "Respuesta con SQL visible."])
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), FakeEscalationTool(), make_settings())
+
+    agent.invoke({"conversation_id": "conv-14", "question": "¿Cuántos pedidos hay?", "history": []})
+
+    synthesis_prompt = llm.prompts[-1]
+    assert "SELECT estado FROM shipments WHERE order_id = 4521" in synthesis_prompt
+
+
+def test_rag_node_excludes_chunks_far_below_top_relevance_score():
+    llm = FakeLLM(responses=["rag", "Respuesta usando solo el chunk relevante."])
+    agent = build_orchestrator(
+        llm, FakeRagToolMixedRelevance(), FakeSqlTool(), FakeEscalationTool(), make_settings()
+    )
+
+    result = agent.invoke(
+        {
+            "conversation_id": "conv-15",
+            "question": "¿Cuántos días tengo para devolver un producto de electrónica?",
+            "history": [],
+        }
+    )
+
+    assert result["sources"] == ["politicas_devolucion.md"]
+    synthesis_prompt = llm.prompts[-1]
+    assert "sla_transportistas.md" not in synthesis_prompt
+    assert "manual_excepciones.md" not in synthesis_prompt
