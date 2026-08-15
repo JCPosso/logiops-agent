@@ -7,12 +7,18 @@ def make_settings(**overrides) -> Settings:
 
 
 class FakeLLM:
-    def __init__(self, responses: list[str]):
+    def __init__(self, responses: list[str], fail_at: int | None = None, fail_message: str = "LLM provider error"):
         self._responses = list(responses)
         self.prompts = []
+        self._fail_at = fail_at
+        self._fail_message = fail_message
+        self._call_count = 0
 
     def invoke(self, prompt: str):
+        self._call_count += 1
         self.prompts.append(prompt)
+        if self._fail_at is not None and self._call_count == self._fail_at:
+            raise RuntimeError(self._fail_message)
 
         class Response:
             content = self._responses.pop(0)
@@ -23,8 +29,10 @@ class FakeLLM:
 class FakeRagTool:
     def __init__(self, score: float = 0.9):
         self._score = score
+        self.calls = 0
 
     def query(self, question, k=3):
+        self.calls += 1
         score = self._score
 
         class Result:
@@ -36,7 +44,12 @@ class FakeRagTool:
 
 
 class FakeSqlTool:
+    def __init__(self):
+        self.calls = 0
+
     def run(self, question):
+        self.calls += 1
+
         class Result:
             sql = "SELECT estado FROM shipments WHERE order_id = 4521"
             rows = [{"estado": "retrasado"}]
@@ -73,7 +86,9 @@ def test_orchestrator_combines_rag_and_sql():
 def test_orchestrator_escalates_when_router_says_so():
     llm = FakeLLM(responses=["escalate", "Tu caso fue registrado."])
     escalation_tool = FakeEscalationTool()
-    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), escalation_tool, make_settings())
+    rag_tool = FakeRagTool()
+    sql_tool = FakeSqlTool()
+    agent = build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, make_settings())
 
     result = agent.invoke(
         {"conversation_id": "conv-2", "question": "Quiero un reembolso ya", "history": []}
@@ -82,6 +97,9 @@ def test_orchestrator_escalates_when_router_says_so():
     assert result["escalated"] is True
     assert len(escalation_tool.calls) == 1
     assert "escalado a un agente humano" in result["answer"]
+    assert escalation_tool.calls[0][0] == "tool router marked this question for escalation"
+    assert rag_tool.calls == 0
+    assert sql_tool.calls == 0
 
 
 def test_orchestrator_includes_history_in_synthesis_prompt():
@@ -111,6 +129,7 @@ def test_orchestrator_escalates_on_low_rag_confidence():
 
     assert result["escalated"] is True
     assert len(escalation_tool.calls) == 1
+    assert escalation_tool.calls[0][0] == "low RAG confidence"
 
 
 def test_orchestrator_survives_sql_tool_failure():
@@ -122,3 +141,61 @@ def test_orchestrator_survives_sql_tool_failure():
     )
 
     assert result["answer"] == "Aquí está la respuesta a pesar del error."
+
+
+def test_synthesize_surfaces_sql_error_in_prompt():
+    llm = FakeLLM(responses=["sql", "Respuesta a pesar del error."])
+    agent = build_orchestrator(llm, FakeRagTool(), FailingSqlTool(), FakeEscalationTool(), make_settings())
+
+    agent.invoke({"conversation_id": "conv-6", "question": "¿Cuántos pedidos hay?", "history": []})
+
+    synthesis_prompt = llm.prompts[-1]
+    assert "Error al consultar base de datos: database is unreachable" in synthesis_prompt
+    assert "N/A" not in synthesis_prompt.split("Información de base de datos:")[1]
+
+
+def test_orchestrator_survives_route_llm_failure():
+    llm = FakeLLM(responses=["Tu caso fue registrado."], fail_at=1)
+    escalation_tool = FakeEscalationTool()
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), escalation_tool, make_settings())
+
+    result = agent.invoke(
+        {"conversation_id": "conv-7", "question": "¿Qué pasó con mi pedido?", "history": []}
+    )
+
+    assert result["tool_calls"] == ["escalate"]
+    assert result["route_error"] == "LLM provider error"
+    assert result["escalated"] is True
+    assert len(escalation_tool.calls) == 1
+
+
+def test_orchestrator_survives_synthesize_llm_failure():
+    llm = FakeLLM(responses=["sql"], fail_at=2)
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), FakeEscalationTool(), make_settings())
+
+    result = agent.invoke(
+        {"conversation_id": "conv-8", "question": "¿Cuántos pedidos hay?", "history": []}
+    )
+
+    assert result["answer"]
+    assert "error" in result["answer"].lower()
+    assert result["synthesis_error"] == "LLM provider error"
+    assert result["sources"] == ["database"]
+
+
+def test_orchestrator_caps_history_to_last_five_turns():
+    llm = FakeLLM(responses=["sql", "Respuesta final."])
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), FakeEscalationTool(), make_settings())
+
+    history = [
+        {"question": f"pregunta antigua {i}", "answer": f"respuesta antigua {i}"} for i in range(8)
+    ]
+    result = agent.invoke(
+        {"conversation_id": "conv-9", "question": "¿Y ahora qué estado tiene?", "history": history}
+    )
+
+    synthesis_prompt = llm.prompts[-1]
+    assert "pregunta antigua 7" in synthesis_prompt
+    assert "pregunta antigua 3" in synthesis_prompt
+    assert "pregunta antigua 2" not in synthesis_prompt
+    assert result["answer"] == "Respuesta final."
