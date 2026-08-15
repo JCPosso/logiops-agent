@@ -1,6 +1,6 @@
 import pytest
 
-from logiops.tools.rag_tool import RagTool
+from logiops.tools.rag_tool import RagTool, _chunk_text
 
 
 @pytest.fixture
@@ -32,3 +32,13 @@ def test_query_returns_relevant_source(tmp_path, sample_docs_dir):
 
     assert len(results) > 0
     assert results[0].source == "sla.md"
+
+
+def test_chunk_text_rejects_overlap_equal_to_chunk_size():
+    with pytest.raises(ValueError):
+        _chunk_text("some text", chunk_size=10, overlap=10)
+
+
+def test_chunk_text_rejects_overlap_greater_than_chunk_size():
+    with pytest.raises(ValueError):
+        _chunk_text("some text", chunk_size=10, overlap=15)
