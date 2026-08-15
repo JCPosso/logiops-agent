@@ -4,7 +4,7 @@ from logiops.config import Settings
 def test_settings_defaults():
     settings = Settings(_env_file=None)
     assert settings.database_url == "sqlite:///./logiops.db"
-    assert settings.confidence_threshold == 0.55
+    assert settings.confidence_threshold == 0.45
     assert settings.escalation_log_path == "./data/escalations.jsonl"
 
 

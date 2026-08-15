@@ -5,12 +5,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
     openrouter_api_key: str = ""
-    openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
+    openrouter_model: str = "nvidia/nemotron-nano-9b-v2:free"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     database_url: str = "sqlite:///./logiops.db"
     chroma_persist_dir: str = "./data/chroma"
-    confidence_threshold: float = 0.55
+    confidence_threshold: float = 0.45
     escalation_log_path: str = "./data/escalations.jsonl"
 
 

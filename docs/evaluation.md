@@ -20,3 +20,9 @@ documenta cómo se probó el sistema en su lugar.
   no está implementada todavía — `eval/run_eval.py` solo cubre RAG y SQL.
 - Las métricas de rendimiento (latencia y tokens/costo por consulta) no
   están implementadas todavía.
+- `CONFIDENCE_THRESHOLD` (default 0.45) fue calibrado empíricamente contra
+  el corpus sintético real (9 chunks, embeddings `all-MiniLM-L6-v2`): la
+  separación entre preguntas relevantes (~0.51-0.55) e irrelevantes (~0.49)
+  es angosta, típico de modelos de embeddings pequeños sobre textos cortos.
+  Con un corpus más grande o un modelo de embeddings más fuerte, este valor
+  debería recalibrarse.
