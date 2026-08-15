@@ -1,7 +1,20 @@
-from langchain_openai import ChatOpenAI
+from unittest.mock import MagicMock, patch
+
+from openai import NotFoundError, RateLimitError
 
 from logiops.config import Settings
-from logiops.llm.provider import get_chat_model
+from logiops.llm.provider import FallbackChatModel, get_chat_model
+
+
+def _fake_response(text: str):
+    class Response:
+        content = text
+
+    return Response()
+
+
+def _fake_error(cls):
+    return cls("boom", response=MagicMock(status_code=404 if cls is NotFoundError else 429), body=None)
 
 
 def test_get_chat_model_uses_settings():
@@ -9,10 +22,63 @@ def test_get_chat_model_uses_settings():
         _env_file=None,
         openrouter_api_key="test-key",
         openrouter_model="test/model",
+        openrouter_fallback_model="test/fallback-model",
         openrouter_base_url="https://example.com/v1",
     )
 
     model = get_chat_model(settings)
 
-    assert isinstance(model, ChatOpenAI)
-    assert model.model_name == "test/model"
+    assert isinstance(model, FallbackChatModel)
+    assert model._primary.model_name == "test/model"
+    assert model._fallback.model_name == "test/fallback-model"
+
+
+def test_fallback_model_uses_primary_when_it_succeeds():
+    primary = MagicMock()
+    fallback = MagicMock()
+    primary.invoke.return_value = _fake_response("from primary")
+
+    model = FallbackChatModel(primary, fallback)
+    result = model.invoke("hello")
+
+    assert result.content == "from primary"
+    fallback.invoke.assert_not_called()
+
+
+def test_fallback_model_retries_on_not_found():
+    primary = MagicMock()
+    fallback = MagicMock()
+    primary.invoke.side_effect = _fake_error(NotFoundError)
+    fallback.invoke.return_value = _fake_response("from fallback")
+
+    model = FallbackChatModel(primary, fallback)
+    result = model.invoke("hello")
+
+    assert result.content == "from fallback"
+
+
+def test_fallback_model_retries_on_rate_limit():
+    primary = MagicMock()
+    fallback = MagicMock()
+    primary.invoke.side_effect = _fake_error(RateLimitError)
+    fallback.invoke.return_value = _fake_response("from fallback")
+
+    model = FallbackChatModel(primary, fallback)
+    result = model.invoke("hello")
+
+    assert result.content == "from fallback"
+
+
+def test_fallback_model_propagates_when_both_fail():
+    primary = MagicMock()
+    fallback = MagicMock()
+    primary.invoke.side_effect = _fake_error(NotFoundError)
+    fallback.invoke.side_effect = _fake_error(NotFoundError)
+
+    model = FallbackChatModel(primary, fallback)
+
+    try:
+        model.invoke("hello")
+        assert False, "expected NotFoundError to propagate"
+    except NotFoundError:
+        pass

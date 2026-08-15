@@ -6,6 +6,7 @@ class Settings(BaseSettings):
 
     openrouter_api_key: str = ""
     openrouter_model: str = "nvidia/nemotron-nano-9b-v2:free"
+    openrouter_fallback_model: str = "openrouter/free"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     database_url: str = "sqlite:///./logiops.db"
