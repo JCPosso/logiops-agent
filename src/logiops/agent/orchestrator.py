@@ -31,7 +31,12 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
             # surface as an unhandled 500 from the API (see api/main.py).
             # Fall back to the same safe default decide_tools uses when it
             # cannot parse a response.
-            return {**state, "tool_calls": ["escalate"], "route_error": str(exc)}
+            return {
+                **state,
+                "tool_calls": ["escalate"],
+                "route_error": str(exc),
+                "escalation_reason": "router LLM call failed",
+            }
         return {**state, "tool_calls": tools}
 
     def rag_node(state: AgentState) -> AgentState:
@@ -43,8 +48,13 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
             update = {}
             tool_calls = state.get("tool_calls", [])
             if low_confidence:
+                if "escalate" not in tool_calls:
+                    # Only claim credit for the escalation if RAG's own low
+                    # confidence is what's adding it. If the router already
+                    # decided to escalate (e.g. "rag, escalate"), don't
+                    # overwrite its (possibly very different) reason.
+                    update["escalation_reason"] = "low RAG confidence"
                 tool_calls = list(dict.fromkeys([*tool_calls, "escalate"]))
-                update["escalation_reason"] = "low RAG confidence"
             return {
                 **state,
                 "rag_results": [{"text": r.text, "source": r.source} for r in results],
@@ -122,6 +132,8 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
                 "No se pudo generar una respuesta debido a un error del "
                 "proveedor de IA. Por favor intenta de nuevo."
             )
+            if state.get("escalated"):
+                answer += "\n\nEste caso fue escalado a un agente humano."
             return {**state, "answer": answer, "sources": sources, "synthesis_error": str(exc)}
 
         if state.get("escalated"):

@@ -167,6 +167,8 @@ def test_orchestrator_survives_route_llm_failure():
     assert result["route_error"] == "LLM provider error"
     assert result["escalated"] is True
     assert len(escalation_tool.calls) == 1
+    assert result["escalation_reason"] == "router LLM call failed"
+    assert escalation_tool.calls[0][0] == "router LLM call failed"
 
 
 def test_orchestrator_survives_synthesize_llm_failure():
@@ -199,3 +201,39 @@ def test_orchestrator_caps_history_to_last_five_turns():
     assert "pregunta antigua 3" in synthesis_prompt
     assert "pregunta antigua 2" not in synthesis_prompt
     assert result["answer"] == "Respuesta final."
+
+
+def test_low_rag_confidence_does_not_override_router_escalation_reason():
+    llm = FakeLLM(responses=["rag, escalate", "Resultado con baja confianza."])
+    escalation_tool = FakeEscalationTool()
+    low_confidence_rag = FakeRagTool(score=0.1)
+    agent = build_orchestrator(
+        llm, low_confidence_rag, FakeSqlTool(), escalation_tool, make_settings(confidence_threshold=0.55)
+    )
+
+    result = agent.invoke(
+        {"conversation_id": "conv-10", "question": "Quiero un reembolso urgente", "history": []}
+    )
+
+    assert result["escalated"] is True
+    assert len(escalation_tool.calls) == 1
+    # The router already chose to escalate independently of RAG's low
+    # confidence; low confidence must not claim credit for (or mask) that
+    # decision's reason.
+    assert escalation_tool.calls[0][0] != "low RAG confidence"
+    assert escalation_tool.calls[0][0] == "tool router marked this question for escalation"
+
+
+def test_escalation_notice_preserved_when_synthesis_fails_after_escalation():
+    llm = FakeLLM(responses=["escalate"], fail_at=2)
+    escalation_tool = FakeEscalationTool()
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), escalation_tool, make_settings())
+
+    result = agent.invoke(
+        {"conversation_id": "conv-11", "question": "Quiero un reembolso ya", "history": []}
+    )
+
+    assert result["escalated"] is True
+    assert len(escalation_tool.calls) == 1
+    assert result["synthesis_error"] == "LLM provider error"
+    assert "escalado a un agente humano" in result["answer"]
