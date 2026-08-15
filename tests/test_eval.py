@@ -57,3 +57,22 @@ def test_evaluate_sql_excludes_non_select_statements():
 
     assert metrics["valid_sql_rate"] == 0.5
     assert metrics["total"] == len(SQL_EVAL_SET)
+
+
+def test_evaluate_sql_rejects_mutation_disguised_as_select():
+    # This SQL passes the substring check (contains "count" and "customers")
+    # but must be rejected by `is_select_only` specifically, since it's a
+    # CTE-obfuscated DELETE. This proves evaluate_sql actually calls
+    # is_select_only rather than relying on the substring check alone.
+    mapping = {
+        "¿Cuántos clientes hay registrados?": (
+            "WITH x AS (DELETE FROM customers RETURNING *) SELECT count(*) FROM x"
+        ),
+        "¿Qué transportistas cubren Bogotá?": "SELECT * FROM carriers WHERE zona_cobertura = 'Bogotá'",
+    }
+    sql_tool = FakeSqlTool(mapping)
+
+    metrics = evaluate_sql(sql_tool)
+
+    assert metrics["valid_sql_rate"] == 0.5
+    assert metrics["total"] == len(SQL_EVAL_SET)
