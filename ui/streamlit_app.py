@@ -24,21 +24,25 @@ if question:
     with st.chat_message("user"):
         st.write(question)
 
-    response = requests.post(
-        API_URL,
-        json={"conversation_id": st.session_state.conversation_id, "question": question},
-        timeout=60,
-    )
-    if response.status_code != 200:
-        st.error(f"Error del servidor ({response.status_code}): {response.text}")
-    else:
-        data = response.json()
-        st.session_state.conversation_id = data["conversation_id"]
+    with st.chat_message("assistant"):
+        with st.spinner("Pensando..."):
+            response = requests.post(
+                API_URL,
+                json={"conversation_id": st.session_state.conversation_id, "question": question},
+                timeout=60,
+            )
 
-        answer = data["answer"]
-        if data.get("sources"):
-            answer += "\n\n**Fuentes:** " + ", ".join(data["sources"])
+        if response.status_code != 200:
+            st.error(f"Error del servidor ({response.status_code}): {response.text}")
+        else:
+            data = response.json()
+            st.session_state.conversation_id = data["conversation_id"]
 
-        st.session_state.messages.append({"role": "assistant", "content": answer})
-        with st.chat_message("assistant"):
+            answer = data["answer"]
+            if data.get("sources"):
+                answer += "\n\n**Fuentes:** " + ", ".join(data["sources"])
+
             st.write(answer)
+
+    if response.status_code == 200:
+        st.session_state.messages.append({"role": "assistant", "content": answer})
