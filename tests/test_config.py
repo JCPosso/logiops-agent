@@ -6,6 +6,9 @@ def test_settings_defaults():
     assert settings.database_url == "sqlite:///./logiops.db"
     assert settings.confidence_threshold == 0.45
     assert settings.escalation_log_path == "./data/escalations.jsonl"
+    assert settings.llm_provider == "ollama"
+    assert settings.ollama_model == "llama3.1:8b"
+    assert settings.ollama_base_url == "http://localhost:11434/v1"
 
 
 def test_settings_reads_explicit_values():
