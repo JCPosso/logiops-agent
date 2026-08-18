@@ -156,7 +156,8 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
         if state.get("escalated"):
             answer += "\n\nEste caso fue escalado a un agente humano."
 
-        return {**state, "answer": answer, "sources": sources}
+        model_used = getattr(llm, "last_model_used", None)
+        return {**state, "answer": answer, "sources": sources, "model_used": model_used}
 
     graph = StateGraph(AgentState)
     graph.add_node("route", route_node)

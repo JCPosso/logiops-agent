@@ -18,8 +18,13 @@ if "messages" not in st.session_state:
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.write(message["content"])
+        caption_parts = []
         if message.get("elapsed") is not None:
-            st.caption(f"⏱️ Respondido en {message['elapsed']:.1f}s")
+            caption_parts.append(f"⏱️ {message['elapsed']:.1f}s")
+        if message.get("model_used"):
+            caption_parts.append(f"🤖 {message['model_used']}")
+        if caption_parts:
+            st.caption(" · ".join(caption_parts))
 
 question = st.chat_input("Escribe tu pregunta sobre pedidos, envíos o inventario...")
 
@@ -49,7 +54,13 @@ if question:
                 answer += "\n\n**Fuentes:** " + ", ".join(data["sources"])
 
             st.write(answer)
-            st.caption(f"⏱️ Respondido en {elapsed:.1f}s")
+            model_used = data.get("model_used")
+            caption_parts = [f"⏱️ {elapsed:.1f}s"]
+            if model_used:
+                caption_parts.append(f"🤖 {model_used}")
+            st.caption(" · ".join(caption_parts))
 
     if response.status_code == 200:
-        st.session_state.messages.append({"role": "assistant", "content": answer, "elapsed": elapsed})
+        st.session_state.messages.append(
+            {"role": "assistant", "content": answer, "elapsed": elapsed, "model_used": model_used}
+        )

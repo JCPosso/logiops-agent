@@ -13,6 +13,7 @@ class FakeLLM:
         self._fail_at = fail_at
         self._fail_message = fail_message
         self._call_count = 0
+        self.last_model_used = "Fake Model"
 
     def invoke(self, prompt: str):
         self._call_count += 1
@@ -350,3 +351,35 @@ def test_rag_node_excludes_chunks_far_below_top_relevance_score():
     synthesis_prompt = llm.prompts[-1]
     assert "sla_transportistas.md" not in synthesis_prompt
     assert "manual_excepciones.md" not in synthesis_prompt
+
+
+def test_orchestrator_reports_which_model_answered():
+    llm = FakeLLM(responses=["sql", "Respuesta final."])
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), FakeEscalationTool(), make_settings())
+
+    result = agent.invoke(
+        {"conversation_id": "conv-16", "question": "¿Cuántos pedidos hay?", "history": []}
+    )
+
+    assert result["model_used"] == "Fake Model"
+
+
+def test_orchestrator_model_used_is_none_when_llm_has_no_tracking():
+    class UntrackedLLM:
+        def __init__(self):
+            self._responses = ["sql", "Respuesta sin tracking."]
+
+        def invoke(self, prompt):
+            class Response:
+                content = self._responses.pop(0)
+
+            return Response()
+
+    llm = UntrackedLLM()
+    agent = build_orchestrator(llm, FakeRagTool(), FakeSqlTool(), FakeEscalationTool(), make_settings())
+
+    result = agent.invoke(
+        {"conversation_id": "conv-17", "question": "¿Cuántos pedidos hay?", "history": []}
+    )
+
+    assert result["model_used"] is None

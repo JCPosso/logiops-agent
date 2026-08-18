@@ -10,17 +10,25 @@ from logiops.config import Settings
 class FallbackChatModel:
     """Wraps a primary and fallback ChatOpenAI, retrying on the fallback when the
     primary model is unreachable (e.g. Ollama not running), has rotated out of
-    the free tier, or is temporarily rate-limited."""
+    the free tier, or is temporarily rate-limited. Tracks which one actually
+    answered the last call via `last_model_used`."""
 
-    def __init__(self, primary: ChatOpenAI, fallback: ChatOpenAI):
+    def __init__(self, primary: ChatOpenAI, fallback: ChatOpenAI, primary_label: str, fallback_label: str):
         self._primary = primary
         self._fallback = fallback
+        self._primary_label = primary_label
+        self._fallback_label = fallback_label
+        self.last_model_used: str | None = None
 
     def invoke(self, prompt: str):
         try:
-            return self._primary.invoke(prompt)
+            result = self._primary.invoke(prompt)
+            self.last_model_used = self._primary_label
+            return result
         except (NotFoundError, RateLimitError, APIConnectionError):
-            return self._fallback.invoke(prompt)
+            result = self._fallback.invoke(prompt)
+            self.last_model_used = self._fallback_label
+            return result
 
 
 def get_chat_model(settings: Settings) -> FallbackChatModel:
@@ -43,6 +51,10 @@ def get_chat_model(settings: Settings) -> FallbackChatModel:
         temperature=0,
     )
 
+    ollama_label = f"Ollama ({settings.ollama_model})"
+    openrouter_label = f"OpenRouter ({settings.openrouter_model})"
+    openrouter_fallback_label = f"OpenRouter ({settings.openrouter_fallback_model})"
+
     if settings.llm_provider == "ollama":
-        return FallbackChatModel(ollama, openrouter)
-    return FallbackChatModel(openrouter, openrouter_fallback)
+        return FallbackChatModel(ollama, openrouter, ollama_label, openrouter_label)
+    return FallbackChatModel(openrouter, openrouter_fallback, openrouter_label, openrouter_fallback_label)

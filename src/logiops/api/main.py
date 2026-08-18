@@ -35,6 +35,7 @@ class ChatResponse(BaseModel):
     conversation_id: str
     answer: str
     sources: list[str]
+    model_used: str | None = None
 
 
 @lru_cache
@@ -72,4 +73,5 @@ def chat(request: ChatRequest, agent=Depends(get_agent)) -> ChatResponse:
         conversation_id=conversation_id,
         answer=result["answer"],
         sources=result.get("sources", []),
+        model_used=result.get("model_used"),
     )

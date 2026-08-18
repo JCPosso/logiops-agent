@@ -18,3 +18,4 @@ class AgentState(TypedDict, total=False):
     synthesis_error: str
     answer: str
     sources: list[str]
+    model_used: str | None

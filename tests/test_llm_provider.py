@@ -20,6 +20,17 @@ def _fake_error(cls):
     return cls("boom", response=MagicMock(status_code=status_code), body=None)
 
 
+def _make_model(primary_side_effect=None, fallback_side_effect=None):
+    primary = MagicMock()
+    fallback = MagicMock()
+    if primary_side_effect is not None:
+        primary.invoke.side_effect = primary_side_effect
+    if fallback_side_effect is not None:
+        fallback.invoke.side_effect = fallback_side_effect
+    model = FallbackChatModel(primary, fallback, "Primary Label", "Fallback Label")
+    return model, primary, fallback
+
+
 def test_get_chat_model_defaults_to_ollama_as_primary():
     settings = Settings(
         _env_file=None,
@@ -34,6 +45,10 @@ def test_get_chat_model_defaults_to_ollama_as_primary():
     assert isinstance(model, FallbackChatModel)
     assert model._primary.model_name == "test/ollama-model"
     assert model._fallback.model_name == "test/openrouter-model"
+    assert "test/ollama-model" in model._primary_label
+    assert "Ollama" in model._primary_label
+    assert "test/openrouter-model" in model._fallback_label
+    assert "OpenRouter" in model._fallback_label
 
 
 def test_get_chat_model_uses_openrouter_when_configured():
@@ -51,63 +66,56 @@ def test_get_chat_model_uses_openrouter_when_configured():
     assert isinstance(model, FallbackChatModel)
     assert model._primary.model_name == "test/model"
     assert model._fallback.model_name == "test/fallback-model"
+    assert "test/model" in model._primary_label
+    assert "test/fallback-model" in model._fallback_label
 
 
 def test_fallback_model_uses_primary_when_it_succeeds():
-    primary = MagicMock()
-    fallback = MagicMock()
+    model, primary, fallback = _make_model()
     primary.invoke.return_value = _fake_response("from primary")
 
-    model = FallbackChatModel(primary, fallback)
     result = model.invoke("hello")
 
     assert result.content == "from primary"
     fallback.invoke.assert_not_called()
+    assert model.last_model_used == "Primary Label"
 
 
 def test_fallback_model_retries_on_not_found():
-    primary = MagicMock()
-    fallback = MagicMock()
-    primary.invoke.side_effect = _fake_error(NotFoundError)
+    model, primary, fallback = _make_model(primary_side_effect=_fake_error(NotFoundError))
     fallback.invoke.return_value = _fake_response("from fallback")
 
-    model = FallbackChatModel(primary, fallback)
     result = model.invoke("hello")
 
     assert result.content == "from fallback"
+    assert model.last_model_used == "Fallback Label"
 
 
 def test_fallback_model_retries_on_rate_limit():
-    primary = MagicMock()
-    fallback = MagicMock()
-    primary.invoke.side_effect = _fake_error(RateLimitError)
+    model, primary, fallback = _make_model(primary_side_effect=_fake_error(RateLimitError))
     fallback.invoke.return_value = _fake_response("from fallback")
 
-    model = FallbackChatModel(primary, fallback)
     result = model.invoke("hello")
 
     assert result.content == "from fallback"
+    assert model.last_model_used == "Fallback Label"
 
 
 def test_fallback_model_retries_when_primary_is_unreachable():
-    primary = MagicMock()
-    fallback = MagicMock()
-    primary.invoke.side_effect = _fake_error(APIConnectionError)
+    model, primary, fallback = _make_model(primary_side_effect=_fake_error(APIConnectionError))
     fallback.invoke.return_value = _fake_response("from fallback")
 
-    model = FallbackChatModel(primary, fallback)
     result = model.invoke("hello")
 
     assert result.content == "from fallback"
+    assert model.last_model_used == "Fallback Label"
 
 
 def test_fallback_model_propagates_when_both_fail():
-    primary = MagicMock()
-    fallback = MagicMock()
-    primary.invoke.side_effect = _fake_error(NotFoundError)
-    fallback.invoke.side_effect = _fake_error(NotFoundError)
-
-    model = FallbackChatModel(primary, fallback)
+    model, primary, fallback = _make_model(
+        primary_side_effect=_fake_error(NotFoundError),
+        fallback_side_effect=_fake_error(NotFoundError),
+    )
 
     try:
         model.invoke("hello")
