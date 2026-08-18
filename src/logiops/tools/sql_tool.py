@@ -23,6 +23,17 @@ valores DISTINTOS. "retrasado" y "perdido" SOLO existen en shipments.estado
 — orders.estado nunca tiene esos valores. Para preguntas sobre envíos
 retrasados, perdidos, o en tránsito, filtra por shipments.estado (haciendo
 JOIN con shipments si es necesario), nunca por orders.estado.
+
+IMPORTANTE: no existe llave foránea directa entre inventory y shipments.
+Para relacionar un SKU de inventory con el envío o transportista que lo
+entregó, la única ruta correcta es: inventory.sku = order_items.sku, luego
+order_items.order_id = shipments.order_id, luego shipments.carrier_id =
+carriers.id. NUNCA compares inventory.id o inventory.warehouse_id
+directamente contra shipments.warehouse_id: son conceptos distintos
+(inventory.warehouse_id es dónde se almacena ese SKU; shipments.warehouse_id
+es desde dónde se despachó ESE envío en particular — no tienen por qué
+coincidir, y comparar inventory.id contra shipments.warehouse_id no tiene
+ningún sentido relacional).
 """
 
 NL2SQL_PROMPT = """Eres un experto en SQL. Dado el siguiente esquema:
