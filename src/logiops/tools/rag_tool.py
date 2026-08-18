@@ -23,6 +23,46 @@ def _chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list[str
     return chunks
 
 
+def _chunk_by_section(text: str) -> list[str]:
+    """Split markdown text into one chunk per '## ' section, each prefixed with
+    the document's top-level '# ' title for context.
+
+    Fixed-size windowing can split a single carrier/category's info across a
+    chunk boundary, or merge the tail of one section with the head of the
+    next — letting the LLM mix facts between them at synthesis time (e.g.
+    attributing carrier A's SLA protocol to carrier B). Splitting on section
+    headers instead keeps each chunk to exactly one topic.
+
+    Falls back to `_chunk_text` for documents with no '## ' headers at all.
+    """
+    lines = text.split("\n")
+    title_lines: list[str] = []
+    sections: list[list[str]] = []
+    current_section: list[str] | None = None
+
+    for line in lines:
+        if line.startswith("## "):
+            if current_section is not None:
+                sections.append(current_section)
+            current_section = [line]
+        elif current_section is not None:
+            current_section.append(line)
+        else:
+            title_lines.append(line)
+    if current_section is not None:
+        sections.append(current_section)
+
+    if not sections:
+        return _chunk_text(text)
+
+    title = "\n".join(title_lines).strip()
+    chunks = []
+    for section in sections:
+        section_text = "\n".join(section).strip()
+        chunks.append(f"{title}\n\n{section_text}")
+    return chunks
+
+
 @dataclass
 class RagResult:
     text: str
@@ -48,7 +88,7 @@ class RagTool:
             source = os.path.basename(path)
             with open(path, encoding="utf-8") as f:
                 text = f.read()
-            for i, chunk in enumerate(_chunk_text(text)):
+            for i, chunk in enumerate(_chunk_by_section(text)):
                 ids.append(f"{source}-{i}")
                 documents.append(chunk)
                 metadatas.append({"source": source})
