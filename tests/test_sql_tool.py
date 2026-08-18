@@ -7,8 +7,11 @@ from logiops.tools.sql_tool import NotSelectQueryError, SqlTool, _strip_code_fen
 class FakeLLM:
     def __init__(self, sql: str):
         self._sql = sql
+        self.prompts = []
 
     def invoke(self, prompt: str):
+        self.prompts.append(prompt)
+
         class Response:
             content = self._sql
 
@@ -54,6 +57,26 @@ def test_sql_tool_rejects_non_select(seeded_engine):
 
     with pytest.raises(NotSelectQueryError):
         tool.run("Borra el cliente 1")
+
+
+def test_generate_sql_includes_history_for_followup_questions(seeded_engine):
+    llm = FakeLLM("SELECT nombre FROM customers WHERE id = 1")
+    tool = SqlTool(engine=seeded_engine, llm=llm)
+    history = [{"question": "¿Cuál es el SLA de TransAndes?", "answer": "24 horas."}]
+
+    tool.generate_sql("¿y qué pasa si se retrasa?", history=history)
+
+    assert "TransAndes" in llm.prompts[-1]
+    assert "24 horas." in llm.prompts[-1]
+
+
+def test_generate_sql_without_history_shows_na():
+    llm = FakeLLM("SELECT 1")
+    tool = SqlTool(engine=None, llm=llm)
+
+    tool.generate_sql("¿cuántos pedidos hay?")
+
+    assert "N/A" in llm.prompts[-1]
 
 
 class FakeDialect:

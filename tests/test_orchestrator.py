@@ -47,9 +47,11 @@ class FakeRagTool:
 class FakeSqlTool:
     def __init__(self):
         self.calls = 0
+        self.history_seen = None
 
-    def run(self, question):
+    def run(self, question, history=None):
         self.calls += 1
+        self.history_seen = history
 
         class Result:
             sql = "SELECT estado FROM shipments WHERE order_id = 4521"
@@ -58,8 +60,23 @@ class FakeSqlTool:
         return Result()
 
 
+class FakeSqlToolManyRows:
+    def __init__(self, num_rows: int):
+        self._num_rows = num_rows
+        self.calls = 0
+
+    def run(self, question, history=None):
+        self.calls += 1
+
+        class Result:
+            sql = "SELECT * FROM shipments WHERE estado = 'retrasado'"
+            rows = [{"id": i} for i in range(self._num_rows)]
+
+        return Result()
+
+
 class FailingSqlTool:
-    def run(self, question):
+    def run(self, question, history=None):
         raise RuntimeError("database is unreachable")
 
 
@@ -82,7 +99,7 @@ class FakeSqlToolEmptyRows:
     def __init__(self):
         self.calls = 0
 
-    def run(self, question):
+    def run(self, question, history=None):
         self.calls += 1
 
         class Result:
@@ -383,3 +400,36 @@ def test_orchestrator_model_used_is_none_when_llm_has_no_tracking():
     )
 
     assert result["model_used"] is None
+
+
+def test_sql_node_passes_recent_history_to_sql_tool():
+    llm = FakeLLM(responses=["sql", "Respuesta final."])
+    sql_tool = FakeSqlTool()
+    agent = build_orchestrator(llm, FakeRagTool(), sql_tool, FakeEscalationTool(), make_settings())
+
+    history = [{"question": "¿Cuál es el SLA de TransAndes?", "answer": "24 horas."}]
+    agent.invoke(
+        {
+            "conversation_id": "conv-18",
+            "question": "¿y qué pasa si se retrasa?",
+            "history": history,
+        }
+    )
+
+    assert sql_tool.history_seen == history
+
+
+def test_synthesize_truncates_large_sql_result_sets():
+    llm = FakeLLM(responses=["sql", "Hay varios envíos retrasados."])
+    agent = build_orchestrator(
+        llm, FakeRagTool(), FakeSqlToolManyRows(num_rows=90), FakeEscalationTool(), make_settings()
+    )
+
+    agent.invoke(
+        {"conversation_id": "conv-19", "question": "¿qué pedidos están retrasados?", "history": []}
+    )
+
+    synthesis_prompt = llm.prompts[-1]
+    assert "'id': 19" in synthesis_prompt  # row 20 (0-indexed 19) is the last kept row
+    assert "'id': 20" not in synthesis_prompt  # row 21 is truncated
+    assert "Mostrando 20 de 90 filas" in synthesis_prompt

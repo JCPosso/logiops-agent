@@ -21,6 +21,11 @@ NL2SQL_PROMPT = """Eres un experto en SQL. Dado el siguiente esquema:
 
 {schema}
 
+Historial de la conversación (úsalo solo para entender preguntas de
+seguimiento que dependen de contexto previo, p. ej. a qué transportista o
+pedido se refiere "y qué pasa si..."):
+{history_context}
+
 Convierte la pregunta del usuario en una única consulta SQL de solo lectura
 (SELECT). Responde solo con el SQL, sin explicaciones ni bloques de código.
 
@@ -200,12 +205,18 @@ class SqlTool:
         self._engine = engine
         self._llm = llm
 
-    def generate_sql(self, question: str) -> str:
-        prompt = NL2SQL_PROMPT.format(schema=SCHEMA_DESCRIPTION, question=question)
+    def generate_sql(self, question: str, history: list[dict] | None = None) -> str:
+        history_context = (
+            "\n".join(f"Usuario: {h['question']}\nAgente: {h['answer']}" for h in (history or []))
+            or "N/A"
+        )
+        prompt = NL2SQL_PROMPT.format(
+            schema=SCHEMA_DESCRIPTION, question=question, history_context=history_context
+        )
         raw = self._llm.invoke(prompt).content.strip()
         return _strip_code_fence(raw)
 
-    def run(self, question: str) -> SqlToolResult:
+    def run(self, question: str, history: list[dict] | None = None) -> SqlToolResult:
         """Generate SQL for `question`, validate it, and execute it read-only.
 
         `is_select_only` is a best-effort syntactic pre-filter (see its
@@ -220,7 +231,7 @@ class SqlTool:
         equivalent protocol-level read-only transaction option for it, and
         this project's SQLite usage is test/dev-only with synthetic data.
         """
-        sql = self.generate_sql(question)
+        sql = self.generate_sql(question, history)
         if not is_select_only(sql):
             raise NotSelectQueryError(f"Generated query is not a read-only SELECT: {sql}")
 

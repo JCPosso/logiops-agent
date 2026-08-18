@@ -27,6 +27,23 @@ Respuesta:"""
 # pulls in a chunk from nearly every document regardless of relevance.
 RAG_RELEVANCE_MARGIN = 0.03
 
+# An unscoped SQL query (e.g. "all delayed shipments") can return dozens of
+# rows. Dumping all of them into the synthesis prompt bloats it enough to
+# noticeably slow down a local model and can derail it into treating the raw
+# rows as data to process rather than context to answer from. Cap what's
+# shown to the LLM; the full result set is still returned by SqlTool itself.
+MAX_SQL_ROWS_IN_CONTEXT = 20
+
+# How many recent turns of conversation history to give the LLM — both for
+# final answer synthesis and for scoping a follow-up SQL question (e.g. "y
+# qué pasa si se retrasa?" needs to know which carrier/order was just asked
+# about).
+HISTORY_TURNS_IN_CONTEXT = 5
+
+
+def _recent_history(state: AgentState) -> list[dict]:
+    return state.get("history", [])[-HISTORY_TURNS_IN_CONTEXT:]
+
 
 def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
     def route_node(state: AgentState) -> AgentState:
@@ -81,7 +98,7 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
         if "sql" not in state.get("tool_calls", []):
             return state
         try:
-            result = sql_tool.run(state["question"])
+            result = sql_tool.run(state["question"], history=_recent_history(state))
             return {**state, "sql_result": {"sql": result.sql, "rows": result.rows}}
         except Exception as exc:
             # Degrade gracefully: a tool failure should not crash the whole graph
@@ -113,18 +130,27 @@ def build_orchestrator(llm, rag_tool, sql_tool, escalation_tool, settings):
 
         sql_result = state.get("sql_result")
         if sql_result:
+            rows = sql_result.get("rows", [])
+            if len(rows) > MAX_SQL_ROWS_IN_CONTEXT:
+                shown_rows = rows[:MAX_SQL_ROWS_IN_CONTEXT]
+                truncation_note = (
+                    f"\n(Mostrando {MAX_SQL_ROWS_IN_CONTEXT} de {len(rows)} filas "
+                    "devueltas; hay más filas de las que se muestran aquí.)"
+                )
+            else:
+                shown_rows = rows
+                truncation_note = ""
             sql_context = (
                 f"SQL ejecutado: {sql_result.get('sql', '')}\n"
-                f"Resultados: {sql_result.get('rows', [])}"
+                f"Resultados: {shown_rows}{truncation_note}"
             )
         elif sql_error:
             sql_context = f"Error al consultar base de datos: {sql_error}"
         else:
             sql_context = "N/A"
 
-        recent_history = state.get("history", [])[-5:]
         history_context = "\n".join(
-            f"Usuario: {h['question']}\nAgente: {h['answer']}" for h in recent_history
+            f"Usuario: {h['question']}\nAgente: {h['answer']}" for h in _recent_history(state)
         ) or "N/A"
 
         sources = [r["source"] for r in state.get("rag_results", [])]
