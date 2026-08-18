@@ -9,12 +9,20 @@ from sqlalchemy.engine import Engine
 SCHEMA_DESCRIPTION = """
 customers(id, nombre, ciudad, tipo_cliente)
 warehouses(id, nombre, ciudad, capacidad)
-inventory(id, warehouse_id, sku, producto, stock, stock_minimo)
+inventory(id, warehouse_id, sku, producto, stock, stock_minimo, precio_unitario)
 carriers(id, nombre, zona_cobertura, sla_horas_entrega)
 orders(id, customer_id, fecha, estado, total)
+  - orders.estado solo puede ser: pendiente, en_proceso, enviado, entregado, cancelado
 order_items(id, order_id, sku, cantidad)
 shipments(id, order_id, carrier_id, warehouse_id, estado, fecha_despacho,
           fecha_estimada, fecha_real, incidencia)
+  - shipments.estado solo puede ser: en_transito, entregado, retrasado, perdido
+
+IMPORTANTE: orders.estado y shipments.estado son columnas DISTINTAS con
+valores DISTINTOS. "retrasado" y "perdido" SOLO existen en shipments.estado
+— orders.estado nunca tiene esos valores. Para preguntas sobre envíos
+retrasados, perdidos, o en tránsito, filtra por shipments.estado (haciendo
+JOIN con shipments si es necesario), nunca por orders.estado.
 """
 
 NL2SQL_PROMPT = """Eres un experto en SQL. Dado el siguiente esquema:
