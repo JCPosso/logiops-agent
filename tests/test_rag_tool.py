@@ -1,6 +1,6 @@
 import pytest
 
-from logiops.tools.rag_tool import RagTool, _chunk_by_section, _chunk_text
+from logiops.tools.rag_tool import RagTool, _chunk_by_section, _chunk_text, _extract_section_heading
 
 
 @pytest.fixture
@@ -71,3 +71,47 @@ def test_chunk_by_section_falls_back_to_chunk_text_without_headings():
     chunks = _chunk_by_section(text)
 
     assert chunks == _chunk_text(text)
+
+
+def test_extract_section_heading_returns_heading_text():
+    chunk = "# SLA de Transportistas\n\n## CargoExpress\n- Cobertura: Cali.\n"
+    assert _extract_section_heading(chunk) == "CargoExpress"
+
+
+def test_extract_section_heading_returns_empty_string_without_heading():
+    assert _extract_section_heading("Just plain text with no heading.") == ""
+
+
+@pytest.fixture
+def carriers_docs_dir(tmp_path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "carriers.md").write_text(
+        "# Transportistas\n\n"
+        "## Alfa\n- Cobertura: Ciudad Uno.\n- Entrega comprometida: 24 horas.\n"
+        "- Protocolo ante retraso: reembolso del costo de envío.\n\n"
+        "## Beta\n- Cobertura: Ciudad Dos.\n- Entrega comprometida: 48 horas.\n"
+        "- Protocolo ante retraso: notificación automática al cliente.\n\n"
+        "## Gamma\n- Cobertura: Ciudad Tres.\n- Entrega comprometida: 72 horas.\n"
+        "- Protocolo ante retraso: sin penalización si es menor a 24 horas.\n\n"
+        "## Delta\n- Cobertura: Ciudad Cuatro.\n- Entrega comprometida: 48 horas.\n"
+        "- Protocolo ante retraso: escalar a soporte humano.\n\n"
+        "## Epsilon\n- Cobertura: Ciudad Cinco.\n- Entrega comprometida: 72 horas.\n"
+        "- Protocolo ante retraso: el cliente debe reportar el caso.\n"
+    )
+    return str(docs_dir)
+
+
+def test_query_includes_named_section_ranked_outside_top_k(tmp_path, carriers_docs_dir):
+    tool = RagTool(persist_dir=str(tmp_path / "chroma"))
+    tool.ingest_directory(docs_dir=carriers_docs_dir)
+
+    # k=1 guarantees at most one of these two explicitly-named carriers comes
+    # from pure semantic ranking — the other can only appear via the keyword
+    # match on its section heading.
+    results = tool.query("Compara Alfa y Gamma, ¿cuál conviene más?", k=1)
+
+    combined_text = " ".join(r.text for r in results)
+    assert "Alfa" in combined_text
+    assert "Gamma" in combined_text
+    assert len(results) >= 2

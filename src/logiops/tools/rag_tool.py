@@ -63,6 +63,14 @@ def _chunk_by_section(text: str) -> list[str]:
     return chunks
 
 
+def _extract_section_heading(chunk: str) -> str:
+    """Return the text of a chunk's '## ' section heading, or '' if it has none."""
+    for line in chunk.split("\n"):
+        if line.startswith("## "):
+            return line[3:].strip()
+    return ""
+
+
 @dataclass
 class RagResult:
     text: str
@@ -91,18 +99,48 @@ class RagTool:
             for i, chunk in enumerate(_chunk_by_section(text)):
                 ids.append(f"{source}-{i}")
                 documents.append(chunk)
-                metadatas.append({"source": source})
+                metadatas.append({"source": source, "section": _extract_section_heading(chunk)})
 
         if documents:
             self._collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
         return len(documents)
 
     def query(self, question: str, k: int = 3) -> list[RagResult]:
-        """Return the k most relevant document chunks for question, ranked by similarity score."""
-        results = self._collection.query(query_texts=[question], n_results=k)
-        output = []
+        """Return the k most relevant document chunks for question, ranked by
+        similarity score, plus any chunk whose section heading is explicitly
+        named in the question.
+
+        On a small corpus with several structurally-similar sections (e.g.
+        five carriers described in near-identical terms), dense retrieval
+        alone can rank a specific named entity just outside top-k — silently
+        dropping it from a "compare X and Y" question. An exact name match
+        is stronger evidence of relevance than embedding similarity alone,
+        so such a chunk is included and given the top result's score (it is
+        judged at least as relevant, not less, than the best semantic
+        match) rather than its own lower semantic score.
+        """
+        total = self._collection.count()
+        if total == 0:
+            return []
+        n_results = min(total, max(k, 20))
+        results = self._collection.query(query_texts=[question], n_results=n_results)
+
+        question_lower = question.lower()
+        ranked = []
         for text, metadata, distance in zip(
             results["documents"][0], results["metadatas"][0], results["distances"][0]
         ):
-            output.append(RagResult(text=text, source=metadata["source"], score=1 - distance))
-        return output
+            ranked.append(
+                (RagResult(text=text, source=metadata["source"], score=1 - distance), metadata.get("section", ""))
+            )
+
+        top_k = [result for result, _ in ranked[:k]]
+        top_score = top_k[0].score if top_k else 0.0
+
+        keyword_matches = [
+            RagResult(text=result.text, source=result.source, score=top_score)
+            for result, section in ranked[k:]
+            if section and section.lower() in question_lower
+        ]
+
+        return top_k + keyword_matches
