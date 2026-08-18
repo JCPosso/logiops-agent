@@ -1,4 +1,6 @@
 # ui/streamlit_app.py
+import time
+
 import requests
 import streamlit as st
 
@@ -16,6 +18,8 @@ if "messages" not in st.session_state:
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.write(message["content"])
+        if message.get("elapsed") is not None:
+            st.caption(f"⏱️ Respondido en {message['elapsed']:.1f}s")
 
 question = st.chat_input("Escribe tu pregunta sobre pedidos, envíos o inventario...")
 
@@ -25,12 +29,14 @@ if question:
         st.write(question)
 
     with st.chat_message("assistant"):
+        start_time = time.monotonic()
         with st.spinner("Pensando..."):
             response = requests.post(
                 API_URL,
                 json={"conversation_id": st.session_state.conversation_id, "question": question},
                 timeout=60,
             )
+        elapsed = time.monotonic() - start_time
 
         if response.status_code != 200:
             st.error(f"Error del servidor ({response.status_code}): {response.text}")
@@ -43,6 +49,7 @@ if question:
                 answer += "\n\n**Fuentes:** " + ", ".join(data["sources"])
 
             st.write(answer)
+            st.caption(f"⏱️ Respondido en {elapsed:.1f}s")
 
     if response.status_code == 200:
-        st.session_state.messages.append({"role": "assistant", "content": answer})
+        st.session_state.messages.append({"role": "assistant", "content": answer, "elapsed": elapsed})
