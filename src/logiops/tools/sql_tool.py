@@ -34,6 +34,14 @@ directamente contra shipments.warehouse_id: son conceptos distintos
 es desde dónde se despachó ESE envío en particular — no tienen por qué
 coincidir, y comparar inventory.id contra shipments.warehouse_id no tiene
 ningún sentido relacional).
+
+IMPORTANTE: nunca uses la forma "LIMIT filas_a_saltar, cantidad" (sintaxis
+de MySQL). Esta base de datos es SQLite/PostgreSQL — usa siempre "LIMIT n"
+para traer los primeros n resultados (el ORDER BY ya define el orden), o
+"LIMIT n OFFSET m" si de verdad necesitas saltar filas. Ejemplo: para "el
+top 1" escribe "ORDER BY columna DESC LIMIT 1", NUNCA "LIMIT 5, 1" — esta
+última sintaxis salta las primeras 5 filas y devuelve la sexta, lo cual
+casi nunca es lo que se pidió y puede devolver cero filas si hay pocas.
 """
 
 NL2SQL_PROMPT = """Eres un experto en SQL. Dado el siguiente esquema:
