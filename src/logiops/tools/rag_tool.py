@@ -113,11 +113,15 @@ class RagTool:
         On a small corpus with several structurally-similar sections (e.g.
         five carriers described in near-identical terms), dense retrieval
         alone can rank a specific named entity just outside top-k — silently
-        dropping it from a "compare X and Y" question. An exact name match
-        is stronger evidence of relevance than embedding similarity alone,
-        so such a chunk is included and given the top result's score (it is
-        judged at least as relevant, not less, than the best semantic
-        match) rather than its own lower semantic score.
+        dropping it from a "compare X and Y" question — or rank it inside
+        top-k but with a noticeably lower score than the best match, which a
+        downstream relevance-margin filter (comparing each score against the
+        single best one) can then drop just the same. An exact name match is
+        stronger evidence of relevance than embedding similarity alone, so
+        ANY chunk whose section is named in the question — whether inside or
+        outside the natural top-k — has its score boosted to the top result's
+        score (judged at least as relevant, not less, than the best semantic
+        match) rather than its own, possibly lower, semantic score.
         """
         total = self._collection.count()
         if total == 0:
@@ -134,11 +138,18 @@ class RagTool:
                 (RagResult(text=text, source=metadata["source"], score=1 - distance), metadata.get("section", ""))
             )
 
-        top_k = [result for result, _ in ranked[:k]]
-        top_score = top_k[0].score if top_k else 0.0
+        if not ranked:
+            return []
+        top_score = ranked[0][0].score
 
+        def _boost_if_named(result: RagResult, section: str) -> RagResult:
+            if section and section.lower() in question_lower:
+                return RagResult(text=result.text, source=result.source, score=top_score)
+            return result
+
+        top_k = [_boost_if_named(result, section) for result, section in ranked[:k]]
         keyword_matches = [
-            RagResult(text=result.text, source=result.source, score=top_score)
+            _boost_if_named(result, section)
             for result, section in ranked[k:]
             if section and section.lower() in question_lower
         ]

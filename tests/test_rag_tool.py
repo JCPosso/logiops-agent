@@ -115,3 +115,21 @@ def test_query_includes_named_section_ranked_outside_top_k(tmp_path, carriers_do
     assert "Alfa" in combined_text
     assert "Gamma" in combined_text
     assert len(results) >= 2
+
+
+def test_query_boosts_named_sections_that_already_rank_inside_top_k(tmp_path, carriers_docs_dir):
+    tool = RagTool(persist_dir=str(tmp_path / "chroma"))
+    tool.ingest_directory(docs_dir=carriers_docs_dir)
+
+    # k=3 naturally covers all three named carriers here (they're the closest
+    # semantic matches), but with three DIFFERENT scores. A downstream
+    # relevance-margin filter comparing each score against the single best
+    # one could still drop the two lower-scoring ones unless every
+    # explicitly-named result is boosted to the same top score.
+    results = tool.query("Compara Alfa, Beta y Gamma, ¿cuál conviene más?", k=3)
+
+    named = {"Alfa", "Beta", "Gamma"}
+    matched = [r for r in results if any(name in r.text for name in named)]
+    assert len(matched) == 3
+    scores = {r.score for r in matched}
+    assert len(scores) == 1  # all boosted to the exact same (top) score
