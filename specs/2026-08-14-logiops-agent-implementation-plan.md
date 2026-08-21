@@ -1655,7 +1655,7 @@ git commit -m "feat: add FastAPI chat endpoint"
 **Interfaces:**
 - Consumes: `POST /chat` from Task 10 over HTTP (no direct Python import — it's a separate client process).
 
-This task has no automated test: Streamlit apps aren't meaningfully unit-testable with plain pytest, and adding the `streamlit.testing` harness is disproportionate for a portfolio demo. Verify manually instead (Step 3).
+This task has no automated test: Streamlit apps aren't meaningfully unit-testable with plain pytest, and adding the `streamlit.testing` harness is disproportionate for this project's scope. Verify manually instead (Step 3).
 
 - [ ] **Step 1: Create `ui/streamlit_app.py`**
 

@@ -6,14 +6,12 @@ devolución, manual de excepciones), **SQL en lenguaje natural** sobre datos
 de pedidos/envíos/inventario, y **escalamiento simulado a un humano** cuando
 la confianza es baja o el caso lo requiere — todo orquestado con LangGraph.
 
-Proyecto de portafolio de IA, ancorado en un dominio real (retail/transporte)
-en vez de un ejemplo genérico. Ver `specs/` para el diseño completo y el
-historial de decisiones.
+Ver `specs/` para el diseño completo y el historial de decisiones.
 
-**Qué demuestra:** RAG con embeddings y filtrado por relevancia, agentes con
-LangGraph, tool calling, NL→SQL con validación de solo lectura, memoria
-conversacional multi-turno, evaluación sin métricas inventadas, y una capa
-de fallback entre proveedores de LLM (local ↔ nube).
+**Características principales:** RAG con embeddings y filtrado por
+relevancia, agentes con LangGraph, tool calling, NL→SQL con validación de
+solo lectura, memoria conversacional multi-turno, evaluación sin métricas
+inventadas, y una capa de fallback entre proveedores de LLM (local ↔ nube).
 
 ## Quickstart
 

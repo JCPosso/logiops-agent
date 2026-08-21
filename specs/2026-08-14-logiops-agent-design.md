@@ -1,14 +1,8 @@
 # LogiOps Agent — Diseño
 
-Spec del proyecto flagship del portafolio de IA, resultado de reemplazar los
-ejemplos genéricos del `AI_PORTFOLIO_ROADMAP.md` (RAGForge, AI Data Analyst,
-Customer Support Agent) por un único sistema profundo anclado en un dominio
-real del autor: retail, transporte e inventario.
-
-Este documento cubre **solo el flagship**. Los otros dos proyectos del
-portafolio decidido —Research Agent y Coding Assistant— se mantienen tal
-como están definidos en `AI_PORTFOLIO_ROADMAP.md` (Proyecto 2 y Proyecto 4),
-sin cambios de dominio, ya que ambos son agnósticos al negocio.
+Spec de diseño de LogiOps Agent: un sistema profundo anclado en un dominio
+real (retail, transporte e inventario) en vez de un ejemplo genérico de
+RAG/agentes.
 
 ---
 
@@ -153,7 +147,7 @@ documenta en el README cómo se probó el sistema en su lugar.
 - El escalamiento a humano es simulado (log), no se integra con un sistema
   de tickets real.
 - Los free tiers de LLM/vector DB usados en la demo no están pensados para
-  carga de producción (ver `AI_PORTFOLIO_ROADMAP.md` → Estrategia de costes).
+  carga de producción.
 
 ## 11. Próximas mejoras (fuera de alcance de este spec)
 
